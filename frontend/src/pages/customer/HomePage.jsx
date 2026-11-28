@@ -226,7 +226,7 @@ export function HomePage() {
         secondaryLabel: 'Dành cho da nhạy cảm',
         secondaryTo: `/products?skin_type=${encodeURIComponent('Da nhạy cảm')}`,
         image:
-          'https://images.unsplash.com/photo-1620916566398-39f1143ab7be?auto=format&fit=crop&w=1600&q=85',
+          'https://images.unsplash.com/photo-1617897903246-719242758050?auto=format&fit=crop&w=1600&q=85',
         spotlightTag: 'Anthelios UVMune 400 & BHA 2% Liquid',
       },
       {
@@ -369,19 +369,24 @@ export function HomePage() {
         className="relative overflow-hidden bg-[#FAF8F5]"
       >
         {/* Full-bleed Editorial Photography Stage */}
-        <div className="relative min-h-[520px] sm:min-h-[560px] lg:min-h-[600px] flex flex-col justify-between bg-stone-900">
-          <img
-            key={currentSlide.image}
-            src={currentSlide.image}
-            alt={currentSlide.title}
-            className="absolute inset-0 h-full w-full object-cover object-center animate-fade-in"
-            onError={(e) => {
-              e.currentTarget.style.display = 'none';
-            }}
-          />
-          {/* Refined Left-to-Right Editorial Scrim for Crisp Legibility */}
-          <div className="absolute inset-0 bg-gradient-to-r from-stone-950/95 via-stone-950/75 to-stone-950/35" />
-          <div className="absolute inset-0 bg-gradient-to-t from-stone-950/75 via-stone-950/25 to-stone-950/30" />
+        <div className="relative min-h-[520px] sm:min-h-[560px] lg:min-h-[600px] flex flex-col justify-between bg-stone-950">
+          {/* Right-anchored editorial visual on desktop so headline never collides with bright bottle labels */}
+          <div className="absolute inset-0 lg:inset-y-0 lg:left-auto lg:right-0 lg:w-[62%] overflow-hidden">
+            <img
+              key={currentSlide.image}
+              src={currentSlide.image}
+              alt={currentSlide.title}
+              className="h-full w-full object-cover object-center animate-fade-in"
+              onError={(e) => {
+                e.currentTarget.style.display = 'none';
+              }}
+            />
+            {/* Seamless fade from dark editorial canvas into photography on desktop */}
+            <div className="hidden lg:block absolute inset-0 bg-gradient-to-r from-stone-950 via-stone-950/60 to-transparent" />
+            {/* Guaranteed high-contrast scrim on mobile/tablet */}
+            <div className="lg:hidden absolute inset-0 bg-stone-950/70" />
+          </div>
+          <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-stone-950/80 via-transparent to-stone-950/25" />
 
           <div className="relative z-10 mx-auto w-full max-w-7xl px-4 sm:px-6 lg:px-8 pt-14 pb-8 sm:pt-20 sm:pb-10 flex-1 flex flex-col justify-between">
             <div className="max-w-2xl">
