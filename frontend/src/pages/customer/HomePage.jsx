@@ -380,8 +380,8 @@ export function HomePage() {
             }}
           />
           {/* Refined Left-to-Right Editorial Scrim for Crisp Legibility */}
-          <div className="absolute inset-0 bg-gradient-to-r from-stone-950/88 via-stone-950/60 to-stone-950/15" />
-          <div className="absolute inset-0 bg-gradient-to-t from-stone-950/55 via-transparent to-stone-950/20" />
+          <div className="absolute inset-0 bg-gradient-to-r from-stone-950/95 via-stone-950/75 to-stone-950/35" />
+          <div className="absolute inset-0 bg-gradient-to-t from-stone-950/75 via-stone-950/25 to-stone-950/30" />
 
           <div className="relative z-10 mx-auto w-full max-w-7xl px-4 sm:px-6 lg:px-8 pt-14 pb-8 sm:pt-20 sm:pb-10 flex-1 flex flex-col justify-between">
             <div className="max-w-2xl">
@@ -409,7 +409,7 @@ export function HomePage() {
                       key={brandName}
                       to={resolveBrandLink(brandName)}
                       title={`Duyệt mỹ phẩm thương hiệu ${brandName}`}
-                      className="inline-flex items-center gap-1 rounded-full border border-white/25 bg-white/10 backdrop-blur-sm px-3.5 py-1 text-xs font-semibold text-white hover:border-white hover:bg-white hover:text-stone-950 transition-all"
+                      className="inline-flex items-center gap-1 rounded-full border border-white/30 bg-stone-950/45 backdrop-blur-sm px-3.5 py-1 text-xs font-semibold text-white hover:border-white hover:bg-white hover:text-stone-950 transition-all"
                     >
                       <span>{brandName}</span>
                       <ArrowRight className="h-2.5 w-2.5 opacity-70" />

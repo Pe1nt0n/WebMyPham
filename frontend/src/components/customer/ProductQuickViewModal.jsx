@@ -186,7 +186,7 @@ export function ProductQuickViewModal({ product: initialProduct, onClose, onAdde
         {/* Cột phải: Thông tin & Mua nhanh */}
         <div className="md:col-span-7 flex flex-col overflow-y-auto p-5 sm:p-7">
           {/* Thương hiệu & Xuất xứ */}
-          <div className="flex flex-wrap items-center gap-2 text-xs">
+          <div className="flex flex-wrap items-center gap-2 pr-10 text-xs">
             {resolved.brand_id ? (
               <Link
                 to={`/products?brand_id=${resolved.brand_id}`}

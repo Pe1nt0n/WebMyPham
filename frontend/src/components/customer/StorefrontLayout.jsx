@@ -655,7 +655,7 @@ export function StorefrontLayout({ children }) {
                 Tìm
               </button>
             </form>
-            <div className="mt-2.5 flex items-center gap-1.5 overflow-x-auto pb-0.5">
+            <div className="mt-2.5 flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
               {TRENDING_KEYWORDS.slice(0, 4).map((kw) => (
                 <button
                   key={kw}
