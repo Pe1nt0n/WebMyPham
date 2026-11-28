@@ -6,6 +6,7 @@ const AppError = require('../utils/AppError');
 const asyncHandler = require('../utils/asyncHandler');
 const { sendSuccess } = require('../utils/response');
 const { parseStrictPositiveId } = require('../utils/validators');
+const { attachProductRatings } = require('../services/productRating.service');
 
 async function fetchWishlistProductIds(userId) {
   const [rows] = await pool.query(
@@ -29,31 +30,17 @@ const getWishlist = asyncHandler(async (req, res) => {
             p.brand_id, b.name AS brand_name, b.origin AS brand_origin,
             p.price, p.stock_quantity, p.volume, p.skin_type,
             p.description, p.image_url, p.status, p.version, p.created_at,
-            COALESCE(rev.avg_rating, 0) AS avg_rating,
-            COALESCE(rev.review_count, 0) AS review_count,
             w.created_at AS wishlisted_at
      FROM wishlists w
      INNER JOIN products p ON p.id = w.product_id
      INNER JOIN categories c ON c.id = p.category_id
      INNER JOIN brands b ON b.id = p.brand_id
-     LEFT JOIN (
-       SELECT product_id, ROUND(AVG(rating), 1) AS avg_rating, COUNT(*) AS review_count
-       FROM product_reviews
-       GROUP BY product_id
-     ) rev ON rev.product_id = p.id
      WHERE w.user_id = ? AND p.status = 'ACTIVE'
      ORDER BY w.created_at DESC, p.id DESC`,
     [req.user.id]
   );
 
-  const items = rows.map((row) => ({
-    ...row,
-    price: Number(row.price),
-    stock_quantity: Number(row.stock_quantity),
-    version: Number(row.version),
-    avg_rating: Number(row.avg_rating),
-    review_count: Number(row.review_count),
-  }));
+  const items = await attachProductRatings(pool, rows);
 
   const productIds = items.map((item) => item.id);
 

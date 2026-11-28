@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Activity,
   ArrowUpRight,
@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import {
   getApiErrorMessage,
+  isCanceledRequest,
   publicApi,
   readPortalSession,
 } from '../../api/clients';
@@ -71,31 +72,52 @@ export function AdminSystemHealthPage() {
     });
   }, []);
 
-  const pingSystemHealth = useCallback(async () => {
-    setHealthLoading(true);
-    setHealthError('');
-    const start = performance.now();
-    try {
-      const res = await publicApi.get('/health');
-      const elapsed = Math.max(1, Math.round(performance.now() - start));
-      setLatencyMs(elapsed);
-      setHealthResult(res.data);
-      refreshSessionsSnapshot();
-    } catch (err) {
-      setLatencyMs(null);
-      setHealthResult(null);
-      setHealthError(
-        getApiErrorMessage(err, 'Không thể kết nối đến dịch vụ nền tảng.')
-      );
-    } finally {
-      setHealthLoading(false);
-    }
-  }, [refreshSessionsSnapshot]);
+  const healthControllerRef = useRef(null);
+
+  const pingSystemHealth = useCallback(
+    async ({ signal } = {}) => {
+      let activeSignal = signal;
+      if (!activeSignal) {
+        healthControllerRef.current?.abort();
+        const controller = new AbortController();
+        healthControllerRef.current = controller;
+        activeSignal = controller.signal;
+      }
+
+      setHealthLoading(true);
+      setHealthError('');
+      const start = performance.now();
+      try {
+        const res = await publicApi.get('/health', { signal: activeSignal });
+        const elapsed = Math.max(1, Math.round(performance.now() - start));
+        setLatencyMs(elapsed);
+        setHealthResult(res.data);
+        refreshSessionsSnapshot();
+      } catch (err) {
+        if (isCanceledRequest(err)) return;
+        setLatencyMs(null);
+        setHealthResult(null);
+        setHealthError(
+          getApiErrorMessage(err, 'Không thể kết nối đến dịch vụ nền tảng.')
+        );
+      } finally {
+        if (!activeSignal?.aborted) {
+          setHealthLoading(false);
+        }
+      }
+    },
+    [refreshSessionsSnapshot]
+  );
 
   useEffect(() => {
-    pingSystemHealth();
+    const controller = new AbortController();
+    pingSystemHealth({ signal: controller.signal });
     window.addEventListener('storage', refreshSessionsSnapshot);
-    return () => window.removeEventListener('storage', refreshSessionsSnapshot);
+    return () => {
+      controller.abort();
+      healthControllerRef.current?.abort();
+      window.removeEventListener('storage', refreshSessionsSnapshot);
+    };
   }, [pingSystemHealth, refreshSessionsSnapshot]);
 
   const handleSaveProfile = async (e) => {
@@ -190,7 +212,7 @@ export function AdminSystemHealthPage() {
 
           <button
             type="button"
-            onClick={pingSystemHealth}
+            onClick={() => pingSystemHealth()}
             disabled={healthLoading}
             className="inline-flex items-center justify-center gap-2 self-start rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white shadow-sm hover:bg-indigo-700 sm:self-auto disabled:opacity-60 transition-colors"
           >

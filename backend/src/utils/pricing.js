@@ -6,6 +6,52 @@ const AppError = require('./AppError');
 
 const FREE_SHIPPING_THRESHOLD = 499000;
 const STANDARD_SHIPPING_FEE = 30000;
+const VIETNAM_OFFSET_MS = 7 * 60 * 60 * 1000;
+
+function parseDateInVietnamTz(value) {
+  if (value === undefined || value === null || value === '') {
+    return null;
+  }
+  if (value instanceof Date) {
+    return Number.isNaN(value.getTime()) ? null : value;
+  }
+  if (typeof value !== 'string') {
+    const parsed = new Date(value);
+    return Number.isNaN(parsed.getTime()) ? null : parsed;
+  }
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return null;
+  }
+
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    const parsed = new Date(`${trimmed}T00:00:00+07:00`);
+    return Number.isNaN(parsed.getTime()) ? null : parsed;
+  }
+
+  if (/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/.test(trimmed)) {
+    const parsed = new Date(`${trimmed.replace(' ', 'T')}+07:00`);
+    return Number.isNaN(parsed.getTime()) ? null : parsed;
+  }
+
+  const parsed = new Date(trimmed);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
+
+function formatDateTimeVietnam(value) {
+  const parsed = parseDateInVietnamTz(value);
+  if (!parsed) {
+    return null;
+  }
+  const vnTime = new Date(parsed.getTime() + VIETNAM_OFFSET_MS);
+  const yyyy = vnTime.getUTCFullYear();
+  const mm = String(vnTime.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(vnTime.getUTCDate()).padStart(2, '0');
+  const hh = String(vnTime.getUTCHours()).padStart(2, '0');
+  const mi = String(vnTime.getUTCMinutes()).padStart(2, '0');
+  const ss = String(vnTime.getUTCSeconds()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd} ${hh}:${mi}:${ss}`;
+}
 
 function calculateShippingFee(subtotalAmount) {
   const safeSubtotal = Math.max(0, Number(subtotalAmount) || 0);
@@ -28,6 +74,10 @@ function formatVoucher(row) {
     usage_limit:
       row.usage_limit !== null && row.usage_limit !== undefined ? Number(row.usage_limit) : null,
     used_count: Number(row.used_count || 0),
+    per_user_limit:
+      row.per_user_limit !== null && row.per_user_limit !== undefined
+        ? Number(row.per_user_limit)
+        : null,
     starts_at: row.starts_at,
     expires_at: row.expires_at,
     status: row.status,
@@ -36,7 +86,12 @@ function formatVoucher(row) {
   };
 }
 
-function validateVoucherRow(voucher, subtotalAmount, now = new Date()) {
+function validateVoucherRow(voucher, subtotalAmount, options = {}) {
+  const resolvedOptions =
+    options instanceof Date ? { now: options } : options || {};
+  const now = resolvedOptions.now || new Date();
+  const userUsedCount = resolvedOptions.userUsedCount;
+
   if (!voucher) {
     throw new AppError(400, 'VALIDATION_ERROR', 'Mã giảm giá không tồn tại.');
   }
@@ -45,17 +100,36 @@ function validateVoucherRow(voucher, subtotalAmount, now = new Date()) {
     throw new AppError(400, 'VALIDATION_ERROR', 'Mã giảm giá hiện đã ngừng áp dụng.');
   }
 
-  if (voucher.starts_at && new Date(voucher.starts_at) > now) {
+  const nowVn = formatDateTimeVietnam(now);
+  const startsAtVn = formatDateTimeVietnam(voucher.starts_at);
+  const expiresAtVn = formatDateTimeVietnam(voucher.expires_at);
+
+  if (startsAtVn && nowVn && startsAtVn > nowVn) {
     throw new AppError(400, 'VALIDATION_ERROR', 'Mã giảm giá chưa đến thời gian áp dụng.');
   }
 
-  if (voucher.expires_at && new Date(voucher.expires_at) < now) {
+  if (expiresAtVn && nowVn && expiresAtVn < nowVn) {
     throw new AppError(400, 'VALIDATION_ERROR', 'Mã giảm giá đã hết hạn sử dụng.');
   }
 
   if (voucher.usage_limit !== null && voucher.usage_limit !== undefined) {
     if (Number(voucher.used_count || 0) >= Number(voucher.usage_limit)) {
       throw new AppError(400, 'VALIDATION_ERROR', 'Mã giảm giá đã hết lượt sử dụng.');
+    }
+  }
+
+  if (
+    voucher.per_user_limit !== null &&
+    voucher.per_user_limit !== undefined &&
+    userUsedCount !== null &&
+    userUsedCount !== undefined
+  ) {
+    if (Number(userUsedCount) >= Number(voucher.per_user_limit)) {
+      throw new AppError(
+        400,
+        'VALIDATION_ERROR',
+        `Bạn đã dùng hết số lượt cho phép (${voucher.per_user_limit} lần) của mã giảm giá ${voucher.code}.`
+      );
     }
   }
 
@@ -107,6 +181,8 @@ function calculateOrderPricing(subtotalAmount, voucher = null) {
 module.exports = {
   FREE_SHIPPING_THRESHOLD,
   STANDARD_SHIPPING_FEE,
+  parseDateInVietnamTz,
+  formatDateTimeVietnam,
   calculateShippingFee,
   formatVoucher,
   validateVoucherRow,

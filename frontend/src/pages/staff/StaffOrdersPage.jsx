@@ -26,6 +26,7 @@ import {
 } from '../../components/staff/staffHelpers';
 import { VnDateInput } from '../../components/staff/VnDateInput';
 import { useToast } from '../../contexts/ToastContext';
+import { downloadCsvFromApi } from '../../utils/downloadCsv';
 import {
   formatCurrency,
   formatDateTime,
@@ -70,22 +71,22 @@ export function StaffOrdersPage() {
     try {
       const params = {};
       if (statusTab) params.status = statusTab;
+      if (debouncedSearch.trim()) params.search = debouncedSearch.trim();
       if (appliedDates.fromISO) params.from = appliedDates.fromISO;
       if (appliedDates.toISO) params.to = appliedDates.toISO;
-      const res = await staffApi.get('/staff/orders/export-csv', {
+      const { truncated, limit } = await downloadCsvFromApi(staffApi, '/staff/orders/export-csv', {
         params,
-        responseType: 'blob',
+        filename: `lumiere-don-hang-${new Date().toISOString().slice(0, 10)}.csv`,
       });
-      const blob = new Blob([res.data], { type: 'text/csv;charset=utf-8;' });
-      const url = window.URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `lumiere-don-hang-${new Date().toISOString().slice(0, 10)}.csv`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      window.URL.revokeObjectURL(url);
-      toast.success('Đã xuất file danh sách đơn hàng (.csv) thành công.');
+      if (truncated) {
+        const rowCap = (limit || 5000).toLocaleString('vi-VN');
+        toast.warning(
+          `Đã xuất file danh sách đơn hàng (.csv), nhưng dữ liệu đã đạt giới hạn tối đa ${rowCap} dòng. Vui lòng thu hẹp bộ lọc để xuất đầy đủ.`,
+          { title: 'Dữ liệu xuất CSV bị giới hạn', duration: 6000 }
+        );
+      } else {
+        toast.success('Đã xuất file danh sách đơn hàng (.csv) thành công.');
+      }
     } catch (err) {
       toast.error(getApiErrorMessage(err, 'Không thể xuất file CSV đơn hàng.'));
     } finally {

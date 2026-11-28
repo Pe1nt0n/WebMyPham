@@ -13,9 +13,12 @@ const MAX_CART_ITEMS = 50;
 async function fetchNormalizedCartItems(userId, queryExecutor = pool) {
   const [rows] = await queryExecutor.query(
     `SELECT ci.product_id, p.name, p.price, p.image_url,
-            p.stock_quantity, p.status, b.name AS brand_name, ci.quantity
+            p.stock_quantity, p.status, p.volume, p.skin_type,
+            p.category_id, c.name AS category_name,
+            b.name AS brand_name, ci.quantity
      FROM cart_items ci
      INNER JOIN products p ON p.id = ci.product_id
+     INNER JOIN categories c ON c.id = p.category_id
      INNER JOIN brands b ON b.id = p.brand_id
      WHERE ci.user_id = ?
      ORDER BY ci.updated_at DESC, ci.product_id ASC`,
@@ -29,6 +32,10 @@ async function fetchNormalizedCartItems(userId, queryExecutor = pool) {
     image_url: row.image_url,
     stock_quantity: Number(row.stock_quantity),
     status: row.status,
+    volume: row.volume,
+    skin_type: row.skin_type,
+    category_id: Number(row.category_id),
+    category_name: row.category_name,
     brand_name: row.brand_name,
     quantity: Number(row.quantity),
   }));
@@ -96,6 +103,9 @@ const syncCart = asyncHandler(async (req, res) => {
   const connection = await pool.getConnection();
   try {
     await connection.beginTransaction();
+
+    // Khóa dòng user để tuần tự hóa đồng bộ giỏ hàng của cùng 1 tài khoản, tránh deadlock InnoDB
+    await connection.query('SELECT id FROM users WHERE id = ? FOR UPDATE', [req.user.id]);
 
     const warnings = [];
     const validRows = [];

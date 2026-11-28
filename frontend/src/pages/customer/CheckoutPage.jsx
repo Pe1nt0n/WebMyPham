@@ -16,26 +16,24 @@ import {
   RotateCcw,
   ShieldCheck,
   ShoppingBag,
-  Tag,
-  Ticket,
-  Truck,
   User,
   Wallet,
-  X,
 } from 'lucide-react';
 import { Link, Navigate, useNavigate } from 'react-router-dom';
 import { customerApi, getApiErrorMessage, isCanceledRequest, publicApi } from '../../api/clients';
 import { ProductImage } from '../../components/common/ProductImage';
+import { CartSyncNoticeBanner } from '../../components/customer/CartSyncNoticeBanner';
+import { CheckoutStepsBar } from '../../components/customer/CheckoutStepsBar';
+import { CheckoutVoucherBox } from '../../components/customer/CheckoutVoucherBox';
+import { FreeshipProgressBar } from '../../components/customer/FreeshipProgressBar';
 import { useCart } from '../../contexts/CartContext';
 import { useCustomerAuth } from '../../contexts/PortalAuthContext';
 import { useToast } from '../../contexts/ToastContext';
 import {
   calculateShippingFee,
   formatCurrency,
-  FREE_SHIPPING_THRESHOLD,
   isValidPhone,
   PAYMENT_METHOD_CONFIG,
-  STANDARD_SHIPPING_FEE,
 } from '../../utils/format';
 
 const PAYMENT_VISUALS = {
@@ -119,7 +117,7 @@ export function CheckoutPage() {
       setValidatingVoucher(true);
       setVoucherError('');
       try {
-        const res = await publicApi.post('/vouchers/validate', {
+        const res = await customerApi.post('/vouchers/validate', {
           code,
           subtotal: totalAmount,
         });
@@ -157,15 +155,21 @@ export function CheckoutPage() {
 
   // Tự động kiểm tra lại voucher nếu tạm tính thay đổi sau khi syncCart
   useEffect(() => {
-    if (!appliedVoucher?.code || totalAmount <= 0) return;
-    let active = true;
-    publicApi
-      .post('/vouchers/validate', {
-        code: appliedVoucher.code,
-        subtotal: totalAmount,
-      })
+    if (!appliedVoucher?.code || totalAmount <= 0) return undefined;
+    const controller = new AbortController();
+    setValidatingVoucher(true);
+
+    customerApi
+      .post(
+        '/vouchers/validate',
+        {
+          code: appliedVoucher.code,
+          subtotal: totalAmount,
+        },
+        { signal: controller.signal }
+      )
       .then((res) => {
-        if (!active) return;
+        if (controller.signal.aborted) return;
         const data = res.data?.data || {};
         setAppliedVoucher((prev) =>
           prev
@@ -178,23 +182,30 @@ export function CheckoutPage() {
             : null
         );
       })
-      .catch(() => {
-        if (!active) return;
+      .catch((err) => {
+        if (isCanceledRequest(err) || controller.signal.aborted) return;
+        const msg = getApiErrorMessage(
+          err,
+          'Mã giảm giá không còn đủ điều kiện áp dụng cho giỏ hàng hiện tại.'
+        );
         setAppliedVoucher(null);
+        setVoucherError(msg);
+        toast.warning(msg, { title: 'Mã giảm giá đã được gỡ bỏ' });
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setValidatingVoucher(false);
+        }
       });
-    return () => {
-      active = false;
-    };
-  }, [totalAmount, appliedVoucher?.code]);
+
+    return () => controller.abort();
+  }, [totalAmount, appliedVoucher?.code, toast]);
+
+  const hasOutOfStockItems = items.some((item) => item.isOutOfStock);
 
   const shippingFee = calculateShippingFee(totalAmount);
   const discountAmount = appliedVoucher ? Math.max(0, Number(appliedVoucher.discount_amount || 0)) : 0;
   const finalTotal = Math.max(0, totalAmount + shippingFee - discountAmount);
-  const remainingForFreeship = Math.max(0, FREE_SHIPPING_THRESHOLD - totalAmount);
-  const freeshipProgress =
-    totalAmount <= 0
-      ? 0
-      : Math.min(100, Math.round((totalAmount / FREE_SHIPPING_THRESHOLD) * 100));
 
   // Đối chiếu giá bán & số lượng khả dụng mới nhất khi vào trang Thanh toán
   useEffect(() => {
@@ -279,6 +290,14 @@ export function CheckoutPage() {
         return;
       }
 
+      if (activeItems.some((item) => item.isOutOfStock)) {
+        const msg =
+          'Giỏ hàng vẫn còn sản phẩm đã hết hàng hoặc ngừng kinh doanh. Vui lòng quay lại giỏ hàng để xóa sản phẩm đó trước khi đặt mua.';
+        setSubmitError(msg);
+        toast.warning(msg);
+        return;
+      }
+
       const payload = {
         recipient_name: recipientName,
         recipient_phone: recipientPhone,
@@ -286,6 +305,7 @@ export function CheckoutPage() {
         payment_method: form.payment_method,
         note: form.note.trim() || undefined,
         voucher_code: appliedVoucher?.code || undefined,
+        clear_cart: true,
         items: activeItems.map((item) => ({
           product_id: item.product_id,
           quantity: item.quantity,
@@ -357,38 +377,7 @@ export function CheckoutPage() {
             </div>
 
             {/* 3-Step Progress Bar (Step 1 Done, Step 2 Active) */}
-            <ol
-              aria-label="Tiến trình đặt hàng"
-              className="flex items-center gap-2 sm:gap-3 text-xs sm:text-sm"
-            >
-              <li className="flex items-center gap-2 font-semibold text-emerald-700">
-                <Link
-                  to="/cart"
-                  className="flex items-center gap-2 hover:text-emerald-800 transition-colors"
-                >
-                  <span className="flex h-7 w-7 items-center justify-center rounded-full bg-emerald-600 text-white shadow-sm">
-                    <Check className="h-3.5 w-3.5" />
-                  </span>
-                  <span>Giỏ hàng</span>
-                </Link>
-              </li>
-              <li aria-hidden="true" className="h-px w-5 sm:w-8 bg-stone-900" />
-              <li className="flex items-center gap-2 font-bold text-stone-950">
-                <span className="flex h-7 w-7 items-center justify-center rounded-full bg-stone-950 text-xs font-bold text-white shadow-sm">
-                  2
-                </span>
-                <span className="hidden sm:inline">Thông tin giao nhận</span>
-                <span className="sm:hidden">Giao nhận</span>
-              </li>
-              <li aria-hidden="true" className="h-px w-5 sm:w-8 bg-stone-300" />
-              <li className="flex items-center gap-2 font-medium text-stone-400">
-                <span className="flex h-7 w-7 items-center justify-center rounded-full border border-stone-300 bg-white text-xs font-bold text-stone-400">
-                  3
-                </span>
-                <span className="hidden sm:inline">Hoàn tất đặt hàng</span>
-                <span className="sm:hidden">Hoàn tất</span>
-              </li>
-            </ol>
+            <CheckoutStepsBar currentStep={2} />
           </div>
         </div>
       </div>
@@ -398,33 +387,12 @@ export function CheckoutPage() {
         onSubmit={handleSubmitOrder}
         className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 pt-8"
       >
-        {syncNotices.length > 0 && !submitError && (
-          <div
-            role="alert"
-            className="mb-6 flex items-start justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50/90 p-4 text-xs sm:text-sm text-amber-950"
-          >
-            <div className="flex items-start gap-3">
-              <AlertTriangle className="h-5 w-5 text-amber-600 shrink-0 mt-0.5" />
-              <div className="space-y-1">
-                <p className="font-bold text-amber-900">
-                  Giỏ hàng vừa được cập nhật theo số lượng khả dụng và giá niêm yết mới nhất:
-                </p>
-                <ul className="list-disc pl-4 space-y-0.5 text-amber-800">
-                  {syncNotices.map((notice, idx) => (
-                    <li key={idx}>{notice}</li>
-                  ))}
-                </ul>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={dismissSyncNotices}
-              aria-label="Đóng thông báo"
-              className="rounded-lg p-1 text-amber-700 hover:bg-amber-100 shrink-0"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          </div>
+        {!submitError && (
+          <CartSyncNoticeBanner
+            notices={syncNotices}
+            onDismiss={dismissSyncNotices}
+            className="mb-6 shadow-none"
+          />
         )}
 
         {submitError && (
@@ -686,8 +654,17 @@ export function CheckoutPage() {
               {/* Itemized List */}
               <div className="max-h-80 overflow-y-auto pr-1 divide-y divide-stone-100">
                 {items.map((item) => (
-                  <div key={item.id} className="flex items-center gap-3.5 py-3 first:pt-0 last:pb-0">
-                    <div className="relative h-14 w-14 shrink-0 overflow-hidden rounded-xl border border-champagne-200/80 bg-champagne-50">
+                  <div
+                    key={item.id}
+                    className={`flex items-center gap-3.5 py-3 first:pt-0 last:pb-0 ${
+                      item.isOutOfStock ? 'rounded-xl bg-rose-50/60 px-2 -mx-2' : ''
+                    }`}
+                  >
+                    <div
+                      className={`relative h-14 w-14 shrink-0 overflow-hidden rounded-xl border border-champagne-200/80 bg-champagne-50 ${
+                        item.isOutOfStock ? 'opacity-60 grayscale-[30%]' : ''
+                      }`}
+                    >
                       <ProductImage src={item.image_url} alt={item.name} className="h-full w-full" />
                     </div>
                     <div className="min-w-0 flex-1">
@@ -697,6 +674,16 @@ export function CheckoutPage() {
                       <p className="mt-0.5 text-xs text-stone-500">
                         SL: <strong>{item.quantity}</strong> × {formatCurrency(item.price)}
                       </p>
+                      {item.isOutOfStock && (
+                        <span className="mt-1 inline-flex items-center gap-1 rounded-full border border-rose-200 bg-rose-100 px-2 py-0.5 text-[10px] font-bold text-rose-700">
+                          <AlertTriangle className="h-3 w-3 shrink-0" />
+                          <span>
+                            {item.status && item.status !== 'ACTIVE'
+                              ? 'Ngừng kinh doanh'
+                              : 'Đã hết hàng'}
+                          </span>
+                        </span>
+                      )}
                     </div>
                     <div className="text-right text-xs sm:text-sm font-bold text-stone-900 shrink-0">
                       {formatCurrency(item.price * item.quantity)}
@@ -705,135 +692,45 @@ export function CheckoutPage() {
                 ))}
               </div>
 
+              {hasOutOfStockItems && (
+                <div
+                  role="alert"
+                  className="rounded-2xl border border-rose-200 bg-rose-50/90 p-3.5 text-xs text-rose-800 flex items-start gap-2.5"
+                >
+                  <AlertTriangle className="h-4 w-4 text-rose-600 shrink-0 mt-0.5" />
+                  <div>
+                    <p className="font-bold text-rose-900">
+                      Giỏ hàng có sản phẩm không còn khả dụng
+                    </p>
+                    <p className="mt-0.5">
+                      Vui lòng{' '}
+                      <Link to="/cart" className="font-bold underline hover:text-rose-950">
+                        quay lại giỏ hàng
+                      </Link>{' '}
+                      để xóa sản phẩm hết hàng hoặc ngừng kinh doanh trước khi đặt mua.
+                    </p>
+                  </div>
+                </div>
+              )}
+
               {/* Freeship Progress Indicator */}
-              <div className="rounded-2xl border border-stone-200/80 bg-[#FAF8F5] px-3.5 py-3 space-y-2">
-                <div className="flex items-center gap-2 text-xs">
-                  <Truck className="h-4 w-4 text-lumiere-700 shrink-0" />
-                  {remainingForFreeship === 0 ? (
-                    <span className="font-semibold text-emerald-700">
-                      Đơn hàng đã đạt miễn phí vận chuyển!
-                    </span>
-                  ) : (
-                    <span className="text-stone-700">
-                      Mua thêm{' '}
-                      <strong className="text-lumiere-700">
-                        {formatCurrency(remainingForFreeship)}
-                      </strong>{' '}
-                      để được miễn phí vận chuyển {formatCurrency(STANDARD_SHIPPING_FEE)}
-                    </span>
-                  )}
-                </div>
-                <div className="h-1.5 w-full overflow-hidden rounded-full bg-stone-200/80">
-                  <div
-                    className={`h-full rounded-full transition-all duration-500 ${
-                      remainingForFreeship === 0 ? 'bg-emerald-600' : 'bg-lumiere-700'
-                    }`}
-                    style={{ width: `${freeshipProgress}%` }}
-                  />
-                </div>
-              </div>
+              <FreeshipProgressBar subtotal={totalAmount} variant="checkout" />
 
               {/* Mã giảm giá / Voucher */}
-              <div className="rounded-2xl border border-stone-200/80 bg-white p-3.5 space-y-3">
-                <div className="flex items-center justify-between">
-                  <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-stone-700">
-                    <Ticket className="h-3.5 w-3.5 text-lumiere-700" />
-                    <span>Mã giảm giá</span>
-                  </span>
-                  {appliedVoucher && (
-                    <button
-                      type="button"
-                      onClick={handleRemoveVoucher}
-                      className="text-[11px] font-semibold text-rose-600 hover:underline"
-                    >
-                      Gỡ mã
-                    </button>
-                  )}
-                </div>
-
-                <div className="flex gap-2">
-                  <input
-                    type="text"
-                    value={voucherInput}
-                    onChange={(e) => {
-                      setVoucherInput(e.target.value.toUpperCase());
-                      if (voucherError) setVoucherError('');
-                    }}
-                    placeholder="Nhập mã (VD: LUMIERE10)"
-                    aria-label="Nhập mã giảm giá"
-                    className="flex-1 min-w-0 rounded-xl border border-stone-200 bg-stone-50/60 px-3 py-2 text-xs font-mono font-bold uppercase text-stone-900 placeholder:font-sans placeholder:font-normal placeholder:normal-case focus:border-stone-900 focus:bg-white focus:outline-none"
-                  />
-                  <button
-                    type="button"
-                    disabled={validatingVoucher || !voucherInput.trim()}
-                    onClick={() => handleApplyVoucher(voucherInput)}
-                    className="rounded-xl bg-stone-950 px-4 py-2 text-xs font-bold text-white hover:bg-lumiere-800 disabled:opacity-50 transition-colors shrink-0"
-                  >
-                    {validatingVoucher ? 'Đang kiểm tra...' : 'Áp dụng'}
-                  </button>
-                </div>
-
-                {voucherError && (
-                  <p className="text-[11px] font-medium text-rose-600 flex items-center gap-1">
-                    <AlertCircle className="h-3.5 w-3.5 shrink-0" />
-                    <span>{voucherError}</span>
-                  </p>
-                )}
-
-                {appliedVoucher && (
-                  <div className="flex items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50/80 px-3 py-2 text-xs text-emerald-900">
-                    <div className="flex items-center gap-1.5 min-w-0">
-                      <Tag className="h-3.5 w-3.5 text-emerald-700 shrink-0" />
-                      <span className="font-mono font-bold">{appliedVoucher.code}</span>
-                      <span className="truncate text-emerald-700">
-                        (-{formatCurrency(discountAmount)})
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={handleRemoveVoucher}
-                      aria-label="Gỡ mã giảm giá"
-                      className="rounded-md p-0.5 text-emerald-700 hover:bg-emerald-100"
-                    >
-                      <X className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                )}
-
-                {publicVouchers.length > 0 && (
-                  <div className="space-y-1.5 pt-1">
-                    <p className="text-[11px] font-medium text-stone-500">
-                      Mã ưu đãi có sẵn (bấm để áp dụng nhanh):
-                    </p>
-                    <div className="flex flex-wrap gap-1.5">
-                      {publicVouchers.map((v) => {
-                        const isApplied = appliedVoucher?.code === v.code;
-                        const labelDiscount =
-                          v.discount_type === 'PERCENT'
-                            ? `Giảm ${Number(v.discount_value)}%`
-                            : `Giảm ${formatCurrency(v.discount_value)}`;
-                        return (
-                          <button
-                            key={v.id || v.code}
-                            type="button"
-                            disabled={validatingVoucher}
-                            onClick={() => handleApplyVoucher(v.code)}
-                            title={v.description || `${v.code} - ${labelDiscount}`}
-                            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-all ${
-                              isApplied
-                                ? 'border-emerald-600 bg-emerald-50 text-emerald-800'
-                                : 'border-dashed border-lumiere-300 bg-lumiere-50/50 text-lumiere-800 hover:border-lumiere-600 hover:bg-lumiere-50'
-                            }`}
-                          >
-                            <span className="font-mono font-bold">{v.code}</span>
-                            <span className="text-[10px] opacity-80">• {labelDiscount}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-              </div>
+              <CheckoutVoucherBox
+                publicVouchers={publicVouchers}
+                voucherInput={voucherInput}
+                onVoucherInputChange={(nextValue) => {
+                  setVoucherInput(nextValue);
+                  if (voucherError) setVoucherError('');
+                }}
+                appliedVoucher={appliedVoucher}
+                discountAmount={discountAmount}
+                validatingVoucher={validatingVoucher}
+                voucherError={voucherError}
+                onApplyVoucher={handleApplyVoucher}
+                onRemoveVoucher={handleRemoveVoucher}
+              />
 
               {/* Complimentary Sample Perk */}
               <div className="flex items-center gap-2.5 rounded-2xl border border-champagne-200/80 bg-champagne-50/60 px-3.5 py-2.5 text-xs text-stone-700">
@@ -881,7 +778,7 @@ export function CheckoutPage() {
 
               <button
                 type="submit"
-                disabled={submitting || syncing}
+                disabled={submitting || syncing || validatingVoucher || hasOutOfStockItems}
                 className="w-full inline-flex items-center justify-center gap-2.5 rounded-full bg-lumiere-700 px-6 py-4 text-sm sm:text-base font-bold text-white shadow-lg shadow-lumiere-800/25 hover:bg-lumiere-800 disabled:cursor-not-allowed disabled:opacity-65 transition-all active:scale-[0.99]"
               >
                 {submitting ? (
@@ -893,6 +790,11 @@ export function CheckoutPage() {
                   <>
                     <Loader2 className="h-5 w-5 animate-spin" />
                     <span>Đang kiểm tra giỏ hàng...</span>
+                  </>
+                ) : validatingVoucher ? (
+                  <>
+                    <Loader2 className="h-5 w-5 animate-spin" />
+                    <span>Đang kiểm tra mã giảm giá...</span>
                   </>
                 ) : (
                   <>

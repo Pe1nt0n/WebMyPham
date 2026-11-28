@@ -26,6 +26,7 @@ import { useToast } from '../../contexts/ToastContext';
 import {
   formatCurrency,
   formatDateTime,
+  getFulfillmentRank,
   getOrderStatusMeta,
   getPaymentStatusMeta,
   PAYMENT_METHOD_LABELS,
@@ -41,13 +42,6 @@ const STATUS_TABS = [
   { value: 'CANCELLED', label: 'Đã hủy' },
 ];
 
-const FULFILLMENT_RANK = {
-  PENDING: 1,
-  APPROVED: 2,
-  SHIPPING: 3,
-  DELIVERED: 4,
-};
-
 function OrderMiniStepper({ status, invoiceCode }) {
   if (status === 'CANCELLED') {
     return (
@@ -58,7 +52,7 @@ function OrderMiniStepper({ status, invoiceCode }) {
     );
   }
 
-  const rank = FULFILLMENT_RANK[status] || 1;
+  const rank = getFulfillmentRank(status);
   const steps = [
     { key: 'PENDING', label: 'Đặt hàng', done: rank >= 1, active: rank === 1 },
     {

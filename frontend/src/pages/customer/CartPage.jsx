@@ -4,7 +4,6 @@ import {
   ArrowLeft,
   ArrowRight,
   ChevronRight,
-  Gift,
   Lock,
   Minus,
   Plus,
@@ -15,26 +14,24 @@ import {
   Sparkles,
   Trash2,
   Truck,
-  X,
 } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ConfirmModal } from '../../components/common/ConfirmModal';
 import { ProductImage } from '../../components/common/ProductImage';
+import { CartSyncNoticeBanner } from '../../components/customer/CartSyncNoticeBanner';
+import { CheckoutStepsBar } from '../../components/customer/CheckoutStepsBar';
+import { FreeshipProgressBar } from '../../components/customer/FreeshipProgressBar';
 import { useCart } from '../../contexts/CartContext';
 import { useCustomerAuth } from '../../contexts/PortalAuthContext';
 import { useToast } from '../../contexts/ToastContext';
-import {
-  calculateShippingFee,
-  formatCurrency,
-  FREE_SHIPPING_THRESHOLD,
-  STANDARD_SHIPPING_FEE,
-} from '../../utils/format';
+import { calculateShippingFee, formatCurrency } from '../../utils/format';
 
 export function CartPage() {
   const {
     items,
     totalItems,
     totalAmount,
+    hasOutOfStockItems,
     syncing,
     syncNotices,
     dismissSyncNotices,
@@ -84,6 +81,12 @@ export function CartPage() {
   };
 
   const handleProceedCheckout = () => {
+    if (hasOutOfStockItems) {
+      toast.warning(
+        'Vui lòng xóa các sản phẩm đã hết hàng hoặc ngừng kinh doanh khỏi giỏ trước khi thanh toán.'
+      );
+      return;
+    }
     if (!isAuthenticated) {
       toast.info('Vui lòng đăng nhập tài khoản thành viên để tiếp tục đặt hàng.');
       navigate('/login', { state: { from: { pathname: '/checkout' } } });
@@ -92,11 +95,6 @@ export function CartPage() {
     navigate('/checkout');
   };
 
-  const remainingForFreeship = Math.max(0, FREE_SHIPPING_THRESHOLD - totalAmount);
-  const freeshipProgress =
-    totalAmount <= 0
-      ? 0
-      : Math.min(100, Math.round((totalAmount / FREE_SHIPPING_THRESHOLD) * 100));
   const shippingFee = calculateShippingFee(totalAmount);
   const estimatedTotal = totalAmount + shippingFee;
 
@@ -129,67 +127,14 @@ export function CartPage() {
             </div>
 
             {/* 3-Step E-Commerce Progress Bar */}
-            <ol
-              aria-label="Tiến trình đặt hàng"
-              className="flex items-center gap-2 sm:gap-3 text-xs sm:text-sm"
-            >
-              <li className="flex items-center gap-2 font-bold text-stone-950">
-                <span className="flex h-7 w-7 items-center justify-center rounded-full bg-stone-950 text-xs font-bold text-white shadow-sm">
-                  1
-                </span>
-                <span>Giỏ hàng</span>
-              </li>
-              <li aria-hidden="true" className="h-px w-5 sm:w-8 bg-stone-300" />
-              <li className="flex items-center gap-2 font-medium text-stone-400">
-                <span className="flex h-7 w-7 items-center justify-center rounded-full border border-stone-300 bg-white text-xs font-bold text-stone-400">
-                  2
-                </span>
-                <span className="hidden sm:inline">Thông tin giao nhận</span>
-                <span className="sm:hidden">Giao nhận</span>
-              </li>
-              <li aria-hidden="true" className="h-px w-5 sm:w-8 bg-stone-200" />
-              <li className="flex items-center gap-2 font-medium text-stone-400">
-                <span className="flex h-7 w-7 items-center justify-center rounded-full border border-stone-300 bg-white text-xs font-bold text-stone-400">
-                  3
-                </span>
-                <span className="hidden sm:inline">Hoàn tất đặt hàng</span>
-                <span className="sm:hidden">Hoàn tất</span>
-              </li>
-            </ol>
+            <CheckoutStepsBar currentStep={1} />
           </div>
         </div>
       </div>
 
       {/* Main Cart Content */}
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 pt-8 space-y-6">
-        {syncNotices.length > 0 && (
-          <div
-            role="alert"
-            className="flex items-start justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50/90 p-4 text-xs sm:text-sm text-amber-950 shadow-sm"
-          >
-            <div className="flex items-start gap-3">
-              <AlertTriangle className="h-5 w-5 text-amber-600 shrink-0 mt-0.5" />
-              <div className="space-y-1">
-                <p className="font-bold text-amber-900">
-                  Giỏ hàng vừa được cập nhật theo số lượng khả dụng và giá niêm yết mới nhất:
-                </p>
-                <ul className="list-disc pl-4 space-y-0.5 text-amber-800">
-                  {syncNotices.map((notice, idx) => (
-                    <li key={idx}>{notice}</li>
-                  ))}
-                </ul>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={dismissSyncNotices}
-              aria-label="Đóng thông báo"
-              className="rounded-lg p-1 text-amber-700 hover:bg-amber-100 transition-colors shrink-0"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          </div>
-        )}
+        <CartSyncNoticeBanner notices={syncNotices} onDismiss={dismissSyncNotices} />
 
         {items.length === 0 ? (
           <div className="mx-auto max-w-xl rounded-3xl border border-stone-200/80 bg-white px-6 py-16 text-center shadow-sm">
@@ -218,55 +163,29 @@ export function CartPage() {
             {/* Left Column: Gift Progress + Cart Items */}
             <div className="lg:col-span-8 space-y-4">
               {/* Freeship Progress Bar */}
-              <div className="rounded-2xl border border-champagne-200 bg-gradient-to-r from-champagne-50/90 via-white to-lumiere-50/60 p-4 sm:px-5 space-y-2.5">
-                <div className="flex items-center justify-between gap-2 text-xs sm:text-sm">
-                  <span className="inline-flex items-center gap-2 font-semibold text-stone-800">
-                    <Truck className="h-4 w-4 text-lumiere-700 shrink-0" />
-                    {remainingForFreeship === 0 ? (
-                      <span className="text-emerald-800">
-                        <strong>Đơn hàng đã đạt miễn phí vận chuyển!</strong> (Tiết kiệm{' '}
-                        {formatCurrency(STANDARD_SHIPPING_FEE)})
-                      </span>
-                    ) : (
-                      <span>
-                        Mua thêm{' '}
-                        <strong className="text-lumiere-700">
-                          {formatCurrency(remainingForFreeship)}
-                        </strong>{' '}
-                        để được <strong>miễn phí vận chuyển {formatCurrency(STANDARD_SHIPPING_FEE)}</strong>
-                      </span>
-                    )}
-                  </span>
-                  <span className="text-xs font-bold text-lumiere-800 shrink-0">
-                    {freeshipProgress}%
-                  </span>
-                </div>
-                <div className="h-1.5 w-full overflow-hidden rounded-full bg-champagne-200/60">
-                  <div
-                    className={`h-full rounded-full transition-all duration-500 ${
-                      remainingForFreeship === 0
-                        ? 'bg-emerald-600'
-                        : 'bg-gradient-to-r from-lumiere-600 to-champagne-600'
-                    }`}
-                    style={{ width: `${freeshipProgress}%` }}
-                  />
-                </div>
-              </div>
+              <FreeshipProgressBar subtotal={totalAmount} variant="cart" />
 
               {/* Cart Items List */}
               {items.map((item) => {
                 const maxStock = Math.max(0, Number(item.stock_quantity ?? 0));
-                const isAtCeiling = maxStock > 0 && item.quantity >= maxStock;
+                const isItemUnavailable = Boolean(item.isOutOfStock) || maxStock <= 0;
+                const isAtCeiling = !isItemUnavailable && maxStock > 0 && item.quantity >= maxStock;
 
                 return (
                   <div
                     key={item.id}
-                    className="flex flex-col sm:flex-row gap-4 sm:gap-5 rounded-3xl border border-stone-200/80 bg-white p-4 sm:p-5 shadow-sm transition-all hover:border-stone-300"
+                    className={`flex flex-col sm:flex-row gap-4 sm:gap-5 rounded-3xl border p-4 sm:p-5 shadow-sm transition-all ${
+                      isItemUnavailable
+                        ? 'border-rose-200 bg-rose-50/40'
+                        : 'border-stone-200/80 bg-white hover:border-stone-300'
+                    }`}
                   >
                     {/* Thumbnail */}
                     <Link
                       to={`/products/${item.id}`}
-                      className="h-24 w-24 sm:h-28 sm:w-28 shrink-0 overflow-hidden rounded-2xl border border-champagne-200/80 bg-champagne-50/60"
+                      className={`h-24 w-24 sm:h-28 sm:w-28 shrink-0 overflow-hidden rounded-2xl border border-champagne-200/80 bg-champagne-50/60 ${
+                        isItemUnavailable ? 'opacity-65 grayscale-[30%]' : ''
+                      }`}
                     >
                       <ProductImage
                         src={item.image_url}
@@ -302,15 +221,26 @@ export function CartPage() {
                                 {item.skin_type}
                               </span>
                             )}
-                            <span
-                              className={`rounded-full px-2.5 py-0.5 font-semibold ${
-                                maxStock <= 5
-                                  ? 'bg-amber-50 text-amber-700 border border-amber-200/80'
-                                  : 'bg-emerald-50 text-emerald-700'
-                              }`}
-                            >
-                              Còn {maxStock} sản phẩm
-                            </span>
+                            {isItemUnavailable ? (
+                              <span className="inline-flex items-center gap-1 rounded-full border border-rose-200 bg-rose-100/80 px-2.5 py-0.5 font-semibold text-rose-700">
+                                <AlertTriangle className="h-3 w-3 shrink-0" />
+                                <span>
+                                  {item.status && item.status !== 'ACTIVE'
+                                    ? 'Ngừng kinh doanh — Vui lòng xóa'
+                                    : 'Hết hàng — Vui lòng xóa'}
+                                </span>
+                              </span>
+                            ) : (
+                              <span
+                                className={`rounded-full px-2.5 py-0.5 font-semibold ${
+                                  maxStock <= 5
+                                    ? 'bg-amber-50 text-amber-700 border border-amber-200/80'
+                                    : 'bg-emerald-50 text-emerald-700'
+                                }`}
+                              >
+                                Còn {maxStock} sản phẩm
+                              </span>
+                            )}
                           </div>
                         </div>
 
@@ -340,7 +270,7 @@ export function CartPage() {
                             <button
                               type="button"
                               onClick={() => handleDecrease(item)}
-                              disabled={item.quantity <= 1}
+                              disabled={isItemUnavailable || item.quantity <= 1}
                               aria-label="Giảm số lượng"
                               className="flex h-8 w-8 items-center justify-center rounded-full text-stone-700 hover:bg-white disabled:cursor-not-allowed disabled:opacity-35 transition-colors"
                             >
@@ -349,21 +279,24 @@ export function CartPage() {
                             <input
                               type="number"
                               min="1"
-                              max={maxStock}
+                              max={Math.max(1, maxStock)}
+                              disabled={isItemUnavailable}
                               value={item.quantity}
                               onChange={(e) => handleDirectInput(item, e.target.value)}
                               aria-label="Số lượng"
-                              className="w-10 bg-transparent text-center text-sm font-bold text-stone-950 focus:outline-none"
+                              className="w-10 bg-transparent text-center text-sm font-bold text-stone-950 focus:outline-none disabled:opacity-50"
                             />
                             <button
                               type="button"
                               onClick={() => handleIncrease(item)}
-                              disabled={isAtCeiling || maxStock <= 0}
+                              disabled={isItemUnavailable || isAtCeiling || maxStock <= 0}
                               aria-label="Tăng số lượng"
                               title={
-                                isAtCeiling
-                                  ? `Số lượng tối đa hiện có là ${maxStock}`
-                                  : 'Tăng số lượng'
+                                isItemUnavailable
+                                  ? 'Sản phẩm đã hết hàng'
+                                  : isAtCeiling
+                                    ? `Số lượng tối đa hiện có là ${maxStock}`
+                                    : 'Tăng số lượng'
                               }
                               className="flex h-8 w-8 items-center justify-center rounded-full text-stone-700 hover:bg-white disabled:cursor-not-allowed disabled:opacity-35 transition-colors"
                             >
@@ -463,11 +396,24 @@ export function CartPage() {
                   </div>
                 )}
 
+                {hasOutOfStockItems && (
+                  <div
+                    role="alert"
+                    className="rounded-2xl border border-rose-200 bg-rose-50/90 p-3.5 text-xs text-rose-800 flex items-start gap-2.5"
+                  >
+                    <AlertTriangle className="h-4 w-4 text-rose-600 shrink-0 mt-0.5" />
+                    <span>
+                      Giỏ hàng đang có sản phẩm <strong>hết hàng hoặc ngừng kinh doanh</strong>.
+                      Vui lòng xóa sản phẩm đó trước khi tiến hành thanh toán.
+                    </span>
+                  </div>
+                )}
+
                 <button
                   type="button"
-                  disabled={syncing}
+                  disabled={syncing || hasOutOfStockItems}
                   onClick={handleProceedCheckout}
-                  className="w-full inline-flex items-center justify-center gap-2.5 rounded-full bg-stone-950 px-6 py-4 text-sm font-bold text-white shadow-lg shadow-stone-950/20 hover:bg-lumiere-800 disabled:opacity-65 transition-all active:scale-[0.99]"
+                  className="w-full inline-flex items-center justify-center gap-2.5 rounded-full bg-stone-950 px-6 py-4 text-sm font-bold text-white shadow-lg shadow-stone-950/20 hover:bg-lumiere-800 disabled:cursor-not-allowed disabled:opacity-65 transition-all active:scale-[0.99]"
                 >
                   {syncing ? (
                     <>

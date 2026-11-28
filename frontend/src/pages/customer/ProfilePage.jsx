@@ -23,9 +23,7 @@ import { Link } from 'react-router-dom';
 import { getApiErrorMessage } from '../../api/clients';
 import { useCustomerAuth } from '../../contexts/PortalAuthContext';
 import { useToast } from '../../contexts/ToastContext';
-import { formatDate, isValidPhone } from '../../utils/format';
-
-const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+import { formatDate, isValidEmail, isValidPhone } from '../../utils/format';
 
 export function ProfilePage() {
   const { user, updateProfile, changePassword } = useCustomerAuth();
@@ -74,7 +72,7 @@ export function ProfilePage() {
       setProfileError('Vui lòng nhập họ và tên của bạn.');
       return;
     }
-    if (!email || !EMAIL_REGEX.test(email)) {
+    if (!isValidEmail(email)) {
       setProfileError('Địa chỉ email không đúng định dạng.');
       return;
     }

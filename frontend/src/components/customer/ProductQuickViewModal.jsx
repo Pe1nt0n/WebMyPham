@@ -4,6 +4,7 @@ import {
   Check,
   Droplets,
   Globe,
+  Heart,
   Minus,
   Plus,
   ShieldCheck,
@@ -18,7 +19,8 @@ import { isCanceledRequest, publicApi } from '../../api/clients';
 import { ProductImage } from '../common/ProductImage';
 import { useCart } from '../../contexts/CartContext';
 import { useToast } from '../../contexts/ToastContext';
-import { formatCurrency } from '../../utils/format';
+import { useWishlist } from '../../contexts/WishlistContext';
+import { formatCurrency, FREE_SHIPPING_THRESHOLD } from '../../utils/format';
 import { useModalDialog } from '../../utils/useModalDialog';
 
 export const OPEN_QUICK_VIEW_EVENT = 'lumiere:open-quick-view';
@@ -34,6 +36,7 @@ export function openProductQuickView(product) {
 export function ProductQuickViewModal({ product: initialProduct, onClose, onAddedToCart }) {
   const isOpen = Boolean(initialProduct);
   const { addToCart, getItemQuantity } = useCart();
+  const { isWishlisted, toggleWishlist } = useWishlist();
   const toast = useToast();
 
   const [detailProduct, setDetailProduct] = useState(initialProduct);
@@ -87,6 +90,11 @@ export function ProductQuickViewModal({ product: initialProduct, onClose, onAdde
 
   const reviewCount = Math.max(0, Number(resolved.review_count ?? 0));
   const avgRating = Number(resolved.avg_rating ?? 0);
+  const wishlisted = isWishlisted(resolved.id);
+
+  const handleToggleWishlist = async () => {
+    await toggleWishlist(resolved);
+  };
 
   const handleDecrease = () => {
     setQuantity((prev) => Math.max(1, prev - 1));
@@ -345,12 +353,28 @@ export function ProductQuickViewModal({ product: initialProduct, onClose, onAdde
                   </>
                 )}
               </button>
+
+              {/* Nút Yêu thích */}
+              <button
+                type="button"
+                onClick={handleToggleWishlist}
+                aria-label={wishlisted ? 'Bỏ khỏi danh sách yêu thích' : 'Thêm vào danh sách yêu thích'}
+                aria-pressed={wishlisted}
+                title={wishlisted ? 'Bỏ yêu thích' : 'Thêm vào yêu thích'}
+                className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border transition-all ${
+                  wishlisted
+                    ? 'border-rose-200 bg-rose-50 text-rose-600 hover:bg-rose-100'
+                    : 'border-stone-300 bg-white text-stone-600 hover:border-rose-300 hover:bg-rose-50 hover:text-rose-600'
+                }`}
+              >
+                <Heart className={`h-4 w-4 ${wishlisted ? 'fill-rose-500 text-rose-500' : ''}`} />
+              </button>
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs">
               <span className="inline-flex items-center gap-1.5 text-stone-500">
                 <Truck className="h-3.5 w-3.5 text-stone-400" />
-                <span>Miễn phí giao nhanh đơn từ 499.000 ₫</span>
+                <span>Miễn phí giao nhanh đơn từ {formatCurrency(FREE_SHIPPING_THRESHOLD)}</span>
               </span>
 
               <Link

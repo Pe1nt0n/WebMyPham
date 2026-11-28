@@ -91,37 +91,49 @@ export function StaffLayout() {
   const closeMobileMenu = useCallback(() => setMobileMenuOpen(false), []);
   useModalDialog({ isOpen: mobileMenuOpen, onClose: closeMobileMenu });
 
-  const fetchPendingBadge = useCallback(async () => {
+  const fetchPendingBadge = useCallback(async ({ signal } = {}) => {
     try {
       const res = await staffApi.get('/staff/orders', {
-        params: { status: 'PENDING' },
+        params: { status: 'PENDING', limit: 1 },
+        signal,
         _silentAuthCheck: true,
       });
-      if (Array.isArray(res.data?.data)) {
-        setPendingCount(res.data.data.length);
-      }
+      const total =
+        res.data?.pagination?.total ??
+        (Array.isArray(res.data?.data) ? res.data.data.length : 0);
+      setPendingCount(Number(total) || 0);
     } catch {
-      // Bỏ qua lỗi mạng nền
+      // Bỏ qua lỗi mạng nền hoặc request bị hủy
     }
   }, []);
 
   useEffect(() => {
-    fetchPendingBadge();
+    const controller = new AbortController();
+    fetchPendingBadge({ signal: controller.signal });
+    return () => controller.abort();
   }, [fetchPendingBadge, location.pathname]);
 
   useEffect(() => {
-    const handler = () => fetchPendingBadge();
+    let activeController = null;
+    const handler = () => {
+      activeController?.abort();
+      activeController = new AbortController();
+      fetchPendingBadge({ signal: activeController.signal });
+    };
     window.addEventListener(STAFF_DATA_REFRESH_EVENT, handler);
-    return () => window.removeEventListener(STAFF_DATA_REFRESH_EVENT, handler);
+    return () => {
+      activeController?.abort();
+      window.removeEventListener(STAFF_DATA_REFRESH_EVENT, handler);
+    };
   }, [fetchPendingBadge]);
 
   useEffect(() => {
     setMobileMenuOpen(false);
   }, [location.pathname]);
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
     const staffName = user?.full_name || user?.username || 'Nhân sự';
-    logout();
+    await logout();
     toast.info(`Đã kết thúc ca làm việc của ${staffName}.`);
     navigate('/staff/login', { replace: true });
   };

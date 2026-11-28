@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   ArrowUpRight,
@@ -13,7 +13,7 @@ import {
   UserCheck,
   XCircle,
 } from 'lucide-react';
-import { adminApi, getApiErrorMessage } from '../../api/clients';
+import { adminApi, getApiErrorMessage, isCanceledRequest } from '../../api/clients';
 import { useToast } from '../../contexts/ToastContext';
 import { ROLE_CONFIG } from '../../utils/format';
 
@@ -109,27 +109,47 @@ export function AdminRolesPage() {
   const [roles, setRoles] = useState([]);
   const [users, setUsers] = useState([]);
   const [loading, setLoading] = useState(true);
+  const fetchControllerRef = useRef(null);
 
-  const loadRoleSummary = useCallback(async () => {
-    setLoading(true);
-    try {
-      const [rolesRes, usersRes] = await Promise.all([
-        adminApi.get('/admin/roles'),
-        adminApi.get('/admin/users'),
-      ]);
-      setRoles(Array.isArray(rolesRes.data?.data) ? rolesRes.data.data : []);
-      setUsers(Array.isArray(usersRes.data?.data) ? usersRes.data.data : []);
-    } catch (err) {
-      toast.error(
-        getApiErrorMessage(err, 'Không thể tải cấu hình chính sách phân quyền.')
-      );
-    } finally {
-      setLoading(false);
-    }
-  }, [toast]);
+  const loadRoleSummary = useCallback(
+    async ({ signal } = {}) => {
+      let activeSignal = signal;
+      if (!activeSignal) {
+        fetchControllerRef.current?.abort();
+        const controller = new AbortController();
+        fetchControllerRef.current = controller;
+        activeSignal = controller.signal;
+      }
+
+      setLoading(true);
+      try {
+        const [rolesRes, usersRes] = await Promise.all([
+          adminApi.get('/admin/roles', { signal: activeSignal }),
+          adminApi.get('/admin/users', { signal: activeSignal }),
+        ]);
+        setRoles(Array.isArray(rolesRes.data?.data) ? rolesRes.data.data : []);
+        setUsers(Array.isArray(usersRes.data?.data) ? usersRes.data.data : []);
+      } catch (err) {
+        if (isCanceledRequest(err)) return;
+        toast.error(
+          getApiErrorMessage(err, 'Không thể tải cấu hình chính sách phân quyền.')
+        );
+      } finally {
+        if (!activeSignal?.aborted) {
+          setLoading(false);
+        }
+      }
+    },
+    [toast]
+  );
 
   useEffect(() => {
-    loadRoleSummary();
+    const controller = new AbortController();
+    loadRoleSummary({ signal: controller.signal });
+    return () => {
+      controller.abort();
+      fetchControllerRef.current?.abort();
+    };
   }, [loadRoleSummary]);
 
   return (
@@ -154,7 +174,7 @@ export function AdminRolesPage() {
 
         <button
           type="button"
-          onClick={loadRoleSummary}
+          onClick={() => loadRoleSummary()}
           disabled={loading}
           className="inline-flex items-center justify-center gap-1.5 self-start rounded-xl border border-slate-200/90 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 shadow-sm hover:bg-slate-50 sm:self-auto disabled:opacity-50 transition-colors"
         >

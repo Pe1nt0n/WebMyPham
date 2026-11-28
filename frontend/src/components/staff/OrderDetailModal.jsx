@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertOctagon,
   AlertTriangle,
@@ -20,13 +20,14 @@ import {
   X,
 } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
-import { staffApi } from '../../api/clients';
+import { isCanceledRequest, staffApi } from '../../api/clients';
 import { ProductImage } from '../common/ProductImage';
 import { useToast } from '../../contexts/ToastContext';
 import {
   formatCurrency,
   formatDateTime,
   getApiErrorMessage,
+  getFulfillmentRank,
   PAYMENT_METHOD_CONFIG,
 } from '../../utils/format';
 import { useModalDialog } from '../../utils/useModalDialog';
@@ -50,13 +51,6 @@ const FULFILLMENT_STEPS = [
   { key: 'DELIVERED', label: 'Đã giao hàng', rank: 4 },
 ];
 
-const FULFILLMENT_RANK = {
-  PENDING: 1,
-  APPROVED: 2,
-  SHIPPING: 3,
-  DELIVERED: 4,
-};
-
 export function OrderDetailModal({
   isOpen,
   orderId,
@@ -77,28 +71,50 @@ export function OrderDetailModal({
   const [justApprovedInvoice, setJustApprovedInvoice] = useState(null);
 
   const [cancelModalOpen, setCancelModalOpen] = useState(false);
+  const fetchControllerRef = useRef(null);
   const isBusy = approving || updatingStatus;
 
-  const fetchOrderDetail = useCallback(async () => {
-    if (!orderId) return;
-    try {
-      setLoading(true);
-      setFetchError('');
-      const res = await staffApi.get(`/staff/orders/${orderId}`);
-      setOrder(res.data?.data || null);
-    } catch (err) {
-      setFetchError(getApiErrorMessage(err, 'Không thể tải chi tiết đơn hàng.'));
-    } finally {
-      setLoading(false);
-    }
-  }, [orderId]);
+  const fetchOrderDetail = useCallback(
+    async ({ signal } = {}) => {
+      if (!orderId) return;
+      let activeSignal = signal;
+      if (!activeSignal) {
+        fetchControllerRef.current?.abort();
+        const controller = new AbortController();
+        fetchControllerRef.current = controller;
+        activeSignal = controller.signal;
+      }
+
+      try {
+        setLoading(true);
+        setFetchError('');
+        const res = await staffApi.get(`/staff/orders/${orderId}`, {
+          signal: activeSignal,
+        });
+        setOrder(res.data?.data || null);
+      } catch (err) {
+        if (isCanceledRequest(err)) return;
+        setFetchError(getApiErrorMessage(err, 'Không thể tải chi tiết đơn hàng.'));
+      } finally {
+        if (!activeSignal?.aborted) {
+          setLoading(false);
+        }
+      }
+    },
+    [orderId]
+  );
 
   useEffect(() => {
-    if (!isOpen || !orderId) return;
+    if (!isOpen || !orderId) return undefined;
     setApproveNote('');
     setApproveError('');
     setJustApprovedInvoice(null);
-    fetchOrderDetail();
+    const controller = new AbortController();
+    fetchOrderDetail({ signal: controller.signal });
+    return () => {
+      controller.abort();
+      fetchControllerRef.current?.abort();
+    };
   }, [isOpen, orderId, fetchOrderDetail]);
 
   useModalDialog({
@@ -174,7 +190,7 @@ export function OrderDetailModal({
     ? PAYMENT_METHOD_CONFIG[order.payment_method] || PAYMENT_METHOD_CONFIG.COD
     : PAYMENT_METHOD_CONFIG.COD;
 
-  const currentRank = FULFILLMENT_RANK[order?.status] || 1;
+  const currentRank = getFulfillmentRank(order?.status);
   const canCancel = Boolean(
     order && ['PENDING', 'APPROVED', 'SHIPPING'].includes(order.status)
   );

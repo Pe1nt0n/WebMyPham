@@ -27,9 +27,29 @@ const {
   validatePhoneNumber,
   safeRollback,
 } = require('../utils/validators');
+const { recordAuditLog } = require('../utils/audit');
 
 // Chuỗi băm giả lập phục vụ đối chiếu hằng định thời gian (chống dò tồn tại tài khoản qua Timing Attack)
 const DUMMY_BCRYPT_HASH = bcrypt.hashSync('lumiere_dummy_timing_guard_2026', 10);
+
+function hashResetCode(resetCode) {
+  return crypto
+    .createHash('sha256')
+    .update(`${JWT_SECRET}:${String(resetCode || '')}`)
+    .digest('hex');
+}
+
+function constantTimeHexEquals(hexA, hexB) {
+  if (typeof hexA !== 'string' || typeof hexB !== 'string' || hexA.length !== hexB.length) {
+    return false;
+  }
+  const bufA = Buffer.from(hexA, 'utf8');
+  const bufB = Buffer.from(hexB, 'utf8');
+  if (bufA.length !== bufB.length) {
+    return false;
+  }
+  return crypto.timingSafeEqual(bufA, bufB);
+}
 
 /**
  * Bảng ánh xạ cổng đăng nhập (portal) sang vai trò hệ thống (role_name)
@@ -43,7 +63,7 @@ const PORTAL_ROLE_MAP = {
 };
 
 /**
- * Hàm phụ trợ sinh JWT Access Token (ghim thuật toán HS256 & đính kèm dấu vân tay mật khẩu pwd_v)
+ * Hàm phụ trợ sinh JWT Access Token (ghim thuật toán HS256, jti thu hồi phiên & dấu vân tay mật khẩu pwd_v)
  */
 function signUserToken(user, passwordHash) {
   return jwt.sign(
@@ -53,6 +73,7 @@ function signUserToken(user, passwordHash) {
       role_id: user.role_id,
       role_name: user.role_name,
       pwd_v: computePasswordFingerprint(passwordHash),
+      jti: crypto.randomUUID(),
     },
     JWT_SECRET,
     {
@@ -396,7 +417,31 @@ const changePassword = asyncHandler(async (req, res) => {
   }
 
   const newHash = await bcrypt.hash(newPassword, 10);
-  await pool.query('UPDATE users SET password_hash = ? WHERE id = ?', [newHash, req.user.id]);
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    await connection.query('UPDATE users SET password_hash = ? WHERE id = ?', [
+      newHash,
+      req.user.id,
+    ]);
+    await connection.query(
+      'UPDATE password_reset_tokens SET used_at = NOW() WHERE user_id = ? AND used_at IS NULL',
+      [req.user.id]
+    );
+    await recordAuditLog(connection, {
+      actorId: req.user.id,
+      action: 'PASSWORD_CHANGE',
+      targetType: 'AUTH',
+      targetId: req.user.id,
+      details: `Người dùng '${req.user.username}' đổi mật khẩu cá nhân`,
+    });
+    await connection.commit();
+  } catch (error) {
+    await safeRollback(connection);
+    throw error;
+  } finally {
+    connection.release();
+  }
 
   const token = signUserToken(req.user, newHash);
 
@@ -404,11 +449,35 @@ const changePassword = asyncHandler(async (req, res) => {
 });
 
 /**
+ * POST /api/auth/logout — Thu hồi JWT hiện tại qua bảng revoked_tokens (theo jti)
+ */
+const logout = asyncHandler(async (req, res) => {
+  const jti = req.auth?.jti;
+  const exp = req.auth?.exp;
+
+  await pool.query('DELETE FROM revoked_tokens WHERE expires_at <= NOW()');
+
+  if (jti) {
+    const expiresAt =
+      exp && Number.isFinite(Number(exp))
+        ? new Date(Number(exp) * 1000)
+        : new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+    await pool.query(
+      'INSERT IGNORE INTO revoked_tokens (jti, user_id, expires_at) VALUES (?, ?, ?)',
+      [jti, req.user.id, expiresAt]
+    );
+  }
+
+  return sendSuccess(res, 200, 'Đăng xuất thành công.', { logged_out: true });
+});
+
+/**
  * POST /api/auth/forgot-password — Yêu cầu mã xác nhận đặt lại mật khẩu (6 chữ số, hiệu lực 15 phút)
- * Luôn trả 200 với thông điệp chung để chống dò tồn tại tài khoản (User Enumeration).
+ * Luôn trả 200 với thông điệp chung & thời gian phản hồi đồng nhất để chống dò tồn tại tài khoản (User Enumeration).
  * Ở môi trường non-production, trả kèm dev_reset_code phục vụ kiểm thử & demo không cần SMTP.
  */
 const forgotPassword = asyncHandler(async (req, res) => {
+  const startMs = Date.now();
   const rawIdentifier = req.body?.identifier ?? req.body?.email ?? req.body?.username;
   if (typeof rawIdentifier !== 'string' || !rawIdentifier.trim() || rawIdentifier.trim().length > 100) {
     throw new AppError(
@@ -419,6 +488,9 @@ const forgotPassword = asyncHandler(async (req, res) => {
   }
 
   const identifier = rawIdentifier.trim();
+  const resetCode = String(crypto.randomInt(100000, 1000000));
+  const tokenHash = hashResetCode(resetCode);
+
   const [rows] = await pool.query(
     'SELECT id, status FROM users WHERE username = ? OR email = ? LIMIT 1',
     [identifier, identifier]
@@ -426,14 +498,13 @@ const forgotPassword = asyncHandler(async (req, res) => {
 
   const responseData = { expires_in_minutes: 15 };
 
-  if (rows.length > 0 && rows[0].status === 'ACTIVE') {
-    const userId = rows[0].id;
-    const resetCode = String(crypto.randomInt(100000, 1000000));
-    const tokenHash = crypto.createHash('sha256').update(resetCode).digest('hex');
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    await connection.query('DELETE FROM password_reset_tokens WHERE expires_at < NOW()');
 
-    const connection = await pool.getConnection();
-    try {
-      await connection.beginTransaction();
+    if (rows.length > 0 && rows[0].status === 'ACTIVE') {
+      const userId = rows[0].id;
       await connection.query(
         'UPDATE password_reset_tokens SET used_at = NOW() WHERE user_id = ? AND used_at IS NULL',
         [userId]
@@ -443,17 +514,24 @@ const forgotPassword = asyncHandler(async (req, res) => {
          VALUES (?, ?, DATE_ADD(NOW(), INTERVAL 15 MINUTE))`,
         [userId, tokenHash]
       );
-      await connection.commit();
-    } catch (error) {
-      await safeRollback(connection);
-      throw error;
-    } finally {
-      connection.release();
+
+      if (!IS_PRODUCTION) {
+        responseData.dev_reset_code = resetCode;
+      }
     }
 
-    if (!IS_PRODUCTION) {
-      responseData.dev_reset_code = resetCode;
-    }
+    await connection.commit();
+  } catch (error) {
+    await safeRollback(connection);
+    throw error;
+  } finally {
+    connection.release();
+  }
+
+  // Cân bằng thời gian phản hồi tối thiểu để loại bỏ timing side-channel giữa tài khoản tồn tại và không tồn tại
+  const elapsedMs = Date.now() - startMs;
+  if (elapsedMs < 25) {
+    await new Promise((resolve) => setTimeout(resolve, 25 - elapsedMs));
   }
 
   return sendSuccess(
@@ -466,6 +544,7 @@ const forgotPassword = asyncHandler(async (req, res) => {
 
 /**
  * POST /api/auth/reset-password — Xác nhận mã 6 chữ số và đặt lại mật khẩu mới (ACID Transaction)
+ * Giới hạn tối đa 5 lần nhập sai cho mỗi mã reset (sau 5 lần tự động vô hiệu hóa mã).
  */
 const resetPassword = asyncHandler(async (req, res) => {
   const errors = [];
@@ -493,14 +572,16 @@ const resetPassword = asyncHandler(async (req, res) => {
     throw new AppError(400, 'VALIDATION_ERROR', errors[0], errors);
   }
 
-  const tokenHash = crypto.createHash('sha256').update(resetCode).digest('hex');
+  const expectedHash = hashResetCode(resetCode);
   const connection = await pool.getConnection();
+  let invalidCodeError = false;
 
   try {
     await connection.beginTransaction();
+    await connection.query('DELETE FROM password_reset_tokens WHERE expires_at < NOW()');
 
     const [userRows] = await connection.query(
-      'SELECT id, status FROM users WHERE username = ? OR email = ? LIMIT 1 FOR UPDATE',
+      'SELECT id, username, status FROM users WHERE username = ? OR email = ? LIMIT 1 FOR UPDATE',
       [identifier, identifier]
     );
 
@@ -514,13 +595,13 @@ const resetPassword = asyncHandler(async (req, res) => {
 
     const userId = userRows[0].id;
     const [tokenRows] = await connection.query(
-      `SELECT id
+      `SELECT id, token_hash, attempt_count
        FROM password_reset_tokens
-       WHERE user_id = ? AND token_hash = ? AND used_at IS NULL AND expires_at > NOW()
+       WHERE user_id = ? AND used_at IS NULL AND expires_at > NOW()
        ORDER BY id DESC
        LIMIT 1
        FOR UPDATE`,
-      [userId, tokenHash]
+      [userId]
     );
 
     if (tokenRows.length === 0) {
@@ -531,31 +612,73 @@ const resetPassword = asyncHandler(async (req, res) => {
       );
     }
 
-    const newHash = await bcrypt.hash(newPassword, 10);
-    await connection.query('UPDATE users SET password_hash = ? WHERE id = ?', [newHash, userId]);
-    await connection.query('UPDATE password_reset_tokens SET used_at = NOW() WHERE id = ?', [
-      tokenRows[0].id,
-    ]);
+    const activeToken = tokenRows[0];
+    const currentAttempts = Number(activeToken.attempt_count || 0);
+    if (currentAttempts >= 5) {
+      await connection.query('UPDATE password_reset_tokens SET used_at = NOW() WHERE id = ?', [
+        activeToken.id,
+      ]);
+      await connection.commit();
+      invalidCodeError = true;
+    } else if (!constantTimeHexEquals(activeToken.token_hash, expectedHash)) {
+      const nextAttempts = currentAttempts + 1;
+      if (nextAttempts >= 5) {
+        await connection.query(
+          'UPDATE password_reset_tokens SET attempt_count = ?, used_at = NOW() WHERE id = ?',
+          [nextAttempts, activeToken.id]
+        );
+      } else {
+        await connection.query(
+          'UPDATE password_reset_tokens SET attempt_count = ? WHERE id = ?',
+          [nextAttempts, activeToken.id]
+        );
+      }
+      await connection.commit();
+      invalidCodeError = true;
+    } else {
+      const newHash = await bcrypt.hash(newPassword, 10);
+      await connection.query('UPDATE users SET password_hash = ? WHERE id = ?', [newHash, userId]);
+      await connection.query(
+        'UPDATE password_reset_tokens SET used_at = NOW() WHERE user_id = ? AND used_at IS NULL',
+        [userId]
+      );
+      await recordAuditLog(connection, {
+        actorId: userId,
+        action: 'PASSWORD_RESET',
+        targetType: 'AUTH',
+        targetId: userId,
+        details: `Đặt lại mật khẩu thành công cho tài khoản '${userRows[0].username}'`,
+      });
 
-    await connection.commit();
-
-    return sendSuccess(
-      res,
-      200,
-      'Đặt lại mật khẩu thành công. Bạn có thể đăng nhập bằng mật khẩu mới.',
-      { reset: true }
-    );
+      await connection.commit();
+    }
   } catch (error) {
     await safeRollback(connection);
     throw error;
   } finally {
     connection.release();
   }
+
+  if (invalidCodeError) {
+    throw new AppError(
+      400,
+      'INVALID_RESET_CODE',
+      'Mã xác nhận không hợp lệ hoặc đã hết hạn.'
+    );
+  }
+
+  return sendSuccess(
+    res,
+    200,
+    'Đặt lại mật khẩu thành công. Bạn có thể đăng nhập bằng mật khẩu mới.',
+    { reset: true }
+  );
 });
 
 module.exports = {
   register,
   login,
+  logout,
   getMe,
   updateProfile,
   changePassword,

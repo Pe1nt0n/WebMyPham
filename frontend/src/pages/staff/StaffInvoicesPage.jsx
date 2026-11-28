@@ -32,6 +32,7 @@ import {
   PAYMENT_METHOD_CONFIG,
 } from '../../utils/format';
 
+const CURRENT_YEAR = new Date().getFullYear();
 const INVOICE_DATE_SHORTCUTS = getRecentInvoiceDateShortcuts();
 
 const INVOICE_STATUS_FILTERS = [
@@ -105,13 +106,13 @@ export function StaffInvoicesPage() {
 
     if (f && !isValidDDMMYYYY(f)) {
       toast.warning(
-        'Ngày bắt đầu không đúng định dạng dd/mm/yyyy hợp lệ (VD: 01/09/2026).'
+        `Ngày bắt đầu không đúng định dạng dd/mm/yyyy hợp lệ (VD: 01/09/${CURRENT_YEAR}).`
       );
       return;
     }
     if (t && !isValidDDMMYYYY(t)) {
       toast.warning(
-        'Ngày kết thúc không đúng định dạng dd/mm/yyyy hợp lệ (VD: 30/11/2026).'
+        `Ngày kết thúc không đúng định dạng dd/mm/yyyy hợp lệ (VD: 30/11/${CURRENT_YEAR}).`
       );
       return;
     }
@@ -308,7 +309,7 @@ export function StaffInvoicesPage() {
               label="Từ ngày phát hành"
               value={fromVN}
               onChange={setFromVN}
-              placeholder="01/09/2026"
+              placeholder={`01/09/${CURRENT_YEAR}`}
             />
           </div>
 
@@ -318,7 +319,7 @@ export function StaffInvoicesPage() {
               label="Đến ngày phát hành"
               value={toVN}
               onChange={setToVN}
-              placeholder="30/11/2026"
+              placeholder={`30/11/${CURRENT_YEAR}`}
             />
           </div>
 

@@ -33,18 +33,12 @@ import { useToast } from '../../contexts/ToastContext';
 import {
   formatCurrency,
   formatDateTime,
+  getFulfillmentRank,
   getOrderStatusMeta,
   getPaymentStatusMeta,
   PAYMENT_METHOD_LABELS,
 } from '../../utils/format';
 import { reorderOrderItems } from '../../utils/reorder';
-
-const FULFILLMENT_RANK = {
-  PENDING: 1,
-  APPROVED: 2,
-  SHIPPING: 3,
-  DELIVERED: 4,
-};
 
 export function OrderDetailPage() {
   const { id } = useParams();
@@ -137,7 +131,7 @@ export function OrderDetailPage() {
   const paymentStatusInfo = getPaymentStatusMeta(order.payment_status);
   const orderItems = Array.isArray(order.items) ? order.items : [];
   const invoiceCode = order.invoice_code || order.invoice?.invoice_code || null;
-  const rank = FULFILLMENT_RANK[order.status] || 1;
+  const rank = getFulfillmentRank(order.status);
   const isApprovedOrBeyond = rank >= 2;
   const isShippingOrBeyond = rank >= 3;
   const isDelivered = rank >= 4;

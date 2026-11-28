@@ -19,9 +19,7 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { getApiErrorMessage } from '../../api/clients';
 import { useCustomerAuth } from '../../contexts/PortalAuthContext';
 import { useToast } from '../../contexts/ToastContext';
-import { isValidPhone } from '../../utils/format';
-
-const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+import { isValidEmail, isValidPhone } from '../../utils/format';
 
 const VIP_PERKS = [
   {
@@ -97,7 +95,7 @@ export function RegisterPage() {
       );
       return;
     }
-    if (!email || !EMAIL_REGEX.test(email)) {
+    if (!isValidEmail(email)) {
       setErrorMsg('Vui lòng nhập địa chỉ Email hợp lệ.');
       return;
     }

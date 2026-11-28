@@ -887,7 +887,7 @@ async function runVerification() {
       body: { payment_status: 'REFUNDED' },
     });
     assert.strictEqual(badRefundOnPending.status, 400);
-    assert.strictEqual(badRefundOnPending.json.code, 'INVALID_ORDER_STATUS');
+    assert.strictEqual(badRefundOnPending.json.code, 'INVALID_PAYMENT_STATUS');
 
     const markPaidOrder7 = await apiRequest('/staff/orders/7/status', {
       method: 'PATCH',
@@ -1370,13 +1370,21 @@ async function runVerification() {
     assert.strictEqual(typeof stockMovementsRes.json.data[0].change_amount, 'number');
     logPass('GET /api/staff/stock-movements ghi nhận đầy đủ biến động tồn kho kèm product_name & actor_name');
 
-    // 5C.6. CSV Exports (UTF-8 BOM \uFEFF + text/csv)
+    // 5C.6. CSV Exports (UTF-8 BOM \uFEFF + text/csv + X-CSV-Truncated / X-CSV-Limit + CORS exposedHeaders)
     const revenueCsvRes = await fetch(`${baseUrl}/staff/reports/export-csv`, {
-      headers: { Authorization: `Bearer ${staffToken}` },
+      headers: {
+        Authorization: `Bearer ${staffToken}`,
+        Origin: 'http://localhost:5173',
+      },
     });
     assert.strictEqual(revenueCsvRes.status, 200);
     assert.ok(revenueCsvRes.headers.get('content-type').includes('text/csv'));
     assert.ok(revenueCsvRes.headers.get('content-disposition').includes('attachment'));
+    assert.strictEqual(revenueCsvRes.headers.get('x-csv-truncated'), 'false');
+    assert.strictEqual(revenueCsvRes.headers.get('x-csv-limit'), '5000');
+    const exposedHeaders = (revenueCsvRes.headers.get('access-control-expose-headers') || '').toLowerCase();
+    assert.ok(exposedHeaders.includes('x-csv-truncated'), 'CORS phải expose X-CSV-Truncated');
+    assert.ok(exposedHeaders.includes('x-csv-limit'), 'CORS phải expose X-CSV-Limit');
     const revenueCsvBuf = Buffer.from(await revenueCsvRes.arrayBuffer());
     assert.strictEqual(revenueCsvBuf[0], 0xef, 'CSV phải bắt đầu bằng UTF-8 BOM (EF BB BF)');
     assert.strictEqual(revenueCsvBuf[1], 0xbb);
@@ -1389,13 +1397,15 @@ async function runVerification() {
     });
     assert.strictEqual(ordersCsvRes.status, 200);
     assert.ok(ordersCsvRes.headers.get('content-type').includes('text/csv'));
+    assert.strictEqual(ordersCsvRes.headers.get('x-csv-truncated'), 'false');
+    assert.strictEqual(ordersCsvRes.headers.get('x-csv-limit'), '5000');
     const ordersCsvBuf = Buffer.from(await ordersCsvRes.arrayBuffer());
     assert.strictEqual(ordersCsvBuf[0], 0xef, 'CSV đơn hàng phải bắt đầu bằng UTF-8 BOM (EF BB BF)');
     assert.strictEqual(ordersCsvBuf[1], 0xbb);
     assert.strictEqual(ordersCsvBuf[2], 0xbf);
     const ordersCsvText = ordersCsvBuf.slice(3).toString('utf8');
     assert.ok(ordersCsvText.includes('DELIVERED'));
-    logPass('CSV Exports (/staff/reports/export-csv & /staff/orders/export-csv) trả UTF-8 BOM & text/csv chuẩn xác');
+    logPass('CSV Exports (/staff/reports/export-csv & /staff/orders/export-csv) trả UTF-8 BOM, X-CSV-Truncated & CORS exposedHeaders');
 
     // -------------------------------------------------------------------------
     // PHẦN 6: QUẢN TRỊ ADMIN, CHẶN SELF-ACTION & SOFT_LOCKED USER
@@ -1501,7 +1511,7 @@ async function runVerification() {
     logPass('Xóa User an toàn khóa ngoại (chưa có đơn -> DELETED, đã có đơn -> SOFT_LOCKED)');
 
     // 6B. Kiểm tra Nhật ký kiểm toán hệ thống (GET /api/admin/audit-logs)
-    const auditLogsRes = await apiRequest('/admin/audit-logs?page=1&limit=20', {
+    const auditLogsRes = await apiRequest('/admin/audit-logs?page=1&limit=50', {
       token: adminToken,
     });
     assert.strictEqual(auditLogsRes.status, 200);
@@ -1517,6 +1527,296 @@ async function runVerification() {
     assert.strictEqual(orderAuditRes.status, 200);
     assert.ok(orderAuditRes.json.data.length >= 1);
     logPass('GET /api/admin/audit-logs ghi nhận đầy đủ thao tác Staff/Admin & lọc theo target_type/action');
+
+    // -------------------------------------------------------------------------
+    // PHẦN 6B (PHASE 4): SECURITY HARDENING, CSV INJECTION, PER-USER VOUCHER, CART CLEAR, HIDDEN REVIEWS, LOCKOUT
+    // -------------------------------------------------------------------------
+    console.log('\n--- 6B. Kiểm thử Phase 4 (JWT Logout Revoke, CSV Formula, Voucher Limit, Cart Clear, Hidden Review, Lockout) ---');
+
+    // 6B.1. Security headers (CSP & Permissions-Policy)
+    const secHealth = await apiRequest('/health');
+    assert.strictEqual(secHealth.headers.get('content-security-policy'), "default-src 'none'");
+    assert.strictEqual(secHealth.headers.get('permissions-policy'), 'camera=(), microphone=(), geolocation=()');
+    logPass('Security Headers (Content-Security-Policy & Permissions-Policy) hoạt động trên API');
+
+    // 6B.2. POST /api/auth/logout thu hồi JWT jti (401 TOKEN_REVOKED khi tái sử dụng)
+    const quocbaoLogin = await apiRequest('/auth/login', {
+      method: 'POST',
+      body: { username: 'quocbao', password: '123456', portal: 'CUSTOMER' },
+    });
+    assert.strictEqual(quocbaoLogin.status, 200);
+    const quocbaoToken1 = quocbaoLogin.json.data.token;
+
+    const logoutRes = await apiRequest('/auth/logout', {
+      method: 'POST',
+      token: quocbaoToken1,
+    });
+    assert.strictEqual(logoutRes.status, 200);
+    assert.strictEqual(logoutRes.json.data.logged_out, true);
+
+    const revokedUseRes = await apiRequest('/auth/me', { token: quocbaoToken1 });
+    assert.strictEqual(revokedUseRes.status, 401);
+    assert.strictEqual(revokedUseRes.json.code, 'TOKEN_REVOKED');
+
+    const quocbaoRelogin = await apiRequest('/auth/login', {
+      method: 'POST',
+      body: { username: 'quocbao', password: '123456', portal: 'CUSTOMER' },
+    });
+    assert.strictEqual(quocbaoRelogin.status, 200);
+    const quocbaoToken = quocbaoRelogin.json.data.token;
+    logPass('POST /api/auth/logout thu hồi JWT jti tức thời (401 TOKEN_REVOKED khi dùng lại)');
+
+    // 6B.3. CSV Formula Injection neutralization & Export ?search=
+    const formulaOrderRes = await apiRequest('/orders', {
+      method: 'POST',
+      token: quocbaoToken,
+      body: {
+        recipient_name: "=CMD|'/C calc'!A0",
+        recipient_phone: '0938112233',
+        shipping_address: '+SUM(1,2) Lê Lợi, Q1',
+        payment_method: 'COD',
+        items: [{ product_id: 2, quantity: 1 }],
+      },
+    });
+    assert.strictEqual(formulaOrderRes.status, 201);
+    const formulaCsvRes = await fetch(`${baseUrl}/staff/orders/export-csv?search=CMD`, {
+      headers: { Authorization: `Bearer ${staffToken}` },
+    });
+    assert.strictEqual(formulaCsvRes.status, 200);
+    const formulaCsvText = Buffer.from(await formulaCsvRes.arrayBuffer()).slice(3).toString('utf8');
+    assert.ok(formulaCsvText.includes("'=CMD|'/C calc'!A0"), 'Chuỗi công thức =CMD phải được prefix dấu nháy đơn');
+    assert.ok(formulaCsvText.includes("'+SUM(1,2)"), 'Chuỗi bắt đầu bằng + phải được prefix dấu nháy đơn');
+    await apiRequest(`/orders/my-orders/${formulaOrderRes.json.data.id}/cancel`, {
+      method: 'PATCH',
+      token: quocbaoToken,
+      body: { reason: 'Dọn dẹp đơn test CSV injection' },
+    });
+    logPass('CSV Formula Injection (=CMD, +SUM -> \'=CMD, \'+SUM) & export-csv ?search= hoạt động chuẩn xác');
+
+    // 6B.4. Payment state machine guards (CANCELLED+UNPAID -> REFUNDED bị chặn, DELIVERED+PAID -> UNPAID bị chặn)
+    const refundUnpaidCancelled = await apiRequest('/staff/orders/4/status', {
+      method: 'PATCH',
+      token: staffToken,
+      body: { payment_status: 'REFUNDED' },
+    });
+    assert.strictEqual(refundUnpaidCancelled.status, 400);
+    assert.strictEqual(refundUnpaidCancelled.json.code, 'INVALID_PAYMENT_STATUS');
+
+    const revertDeliveredPaid = await apiRequest('/staff/orders/5/status', {
+      method: 'PATCH',
+      token: staffToken,
+      body: { payment_status: 'UNPAID' },
+    });
+    assert.strictEqual(revertDeliveredPaid.status, 400);
+    assert.strictEqual(revertDeliveredPaid.json.code, 'INVALID_PAYMENT_STATUS');
+    logPass('updateOrderStatus chặn REFUNDED trên đơn UNPAID & chặn hoàn tác DELIVERED+PAID về UNPAID (400 INVALID_PAYMENT_STATUS)');
+
+    // 6B.5. Voucher per_user_limit (WELCOME20 = 1 lần/khách) & chặn usage_limit < used_count
+    const welcomeOrder1 = await apiRequest('/orders', {
+      method: 'POST',
+      token: quocbaoToken,
+      body: {
+        recipient_name: 'Đặng Trần Quốc Bảo',
+        recipient_phone: '0938112233',
+        shipping_address: '102 Nguyễn Văn Linh, Q7, TP.HCM',
+        payment_method: 'COD',
+        voucher_code: 'WELCOME20',
+        items: [{ product_id: 5, quantity: 1 }],
+      },
+    });
+    assert.strictEqual(welcomeOrder1.status, 201);
+
+    const welcomeValidateAgain = await apiRequest('/vouchers/validate', {
+      method: 'POST',
+      token: quocbaoToken,
+      body: { code: 'WELCOME20', subtotal: 560000 },
+    });
+    assert.strictEqual(welcomeValidateAgain.status, 400);
+    assert.strictEqual(welcomeValidateAgain.json.code, 'VALIDATION_ERROR');
+
+    const welcomeOrder2 = await apiRequest('/orders', {
+      method: 'POST',
+      token: quocbaoToken,
+      body: {
+        recipient_name: 'Đặng Trần Quốc Bảo',
+        recipient_phone: '0938112233',
+        shipping_address: '102 Nguyễn Văn Linh, Q7, TP.HCM',
+        payment_method: 'COD',
+        voucher_code: 'WELCOME20',
+        items: [{ product_id: 5, quantity: 1 }],
+      },
+    });
+    assert.strictEqual(welcomeOrder2.status, 400);
+    assert.strictEqual(welcomeOrder2.json.code, 'VALIDATION_ERROR');
+
+    // Minh Anh dùng WELCOME20 để used_count = 2 -> thử PUT usage_limit = 1 phải bị chặn 400
+    const minhanhToken = newPwdLogin.json.data.token;
+    const welcomeMinhAnh = await apiRequest('/orders', {
+      method: 'POST',
+      token: minhanhToken,
+      body: {
+        recipient_name: 'Võ Ngọc Minh Anh',
+        recipient_phone: '0918765432',
+        shipping_address: '215 Điện Biên Phủ, Bình Thạnh',
+        payment_method: 'COD',
+        voucher_code: 'WELCOME20',
+        items: [{ product_id: 5, quantity: 1 }],
+      },
+    });
+    assert.strictEqual(welcomeMinhAnh.status, 201);
+
+    const badUsageLimitUpd = await apiRequest('/staff/vouchers/3', {
+      method: 'PUT',
+      token: staffToken,
+      body: { usage_limit: 1 },
+    });
+    assert.strictEqual(badUsageLimitUpd.status, 400);
+    assert.strictEqual(badUsageLimitUpd.json.code, 'VALIDATION_ERROR');
+    logPass('Voucher per_user_limit (WELCOME20 chỉ dùng 1 lần/user) & chặn usage_limit < used_count (400)');
+
+    // 6B.6. Concurrent PUT /api/cart (no deadlock + full metadata) & atomic clear_cart: true on POST /api/orders
+    const [cartConcA, cartConcB] = await Promise.all([
+      apiRequest('/cart', {
+        method: 'PUT',
+        token: quocbaoToken,
+        body: { items: [{ product_id: 2, quantity: 1 }] },
+      }),
+      apiRequest('/cart', {
+        method: 'PUT',
+        token: quocbaoToken,
+        body: { items: [{ product_id: 5, quantity: 1 }] },
+      }),
+    ]);
+    assert.strictEqual(cartConcA.status, 200);
+    assert.strictEqual(cartConcB.status, 200);
+    assert.ok(cartConcB.json.data.items[0].volume !== undefined);
+    assert.ok(cartConcB.json.data.items[0].skin_type !== undefined);
+    assert.ok(cartConcB.json.data.items[0].category_id !== undefined);
+    assert.ok(cartConcB.json.data.items[0].category_name !== undefined);
+
+    const clearCartOrder = await apiRequest('/orders', {
+      method: 'POST',
+      token: quocbaoToken,
+      body: {
+        recipient_name: 'Đặng Trần Quốc Bảo',
+        recipient_phone: '0938112233',
+        shipping_address: '102 Nguyễn Văn Linh, Q7, TP.HCM',
+        payment_method: 'COD',
+        clear_cart: true,
+        items: [{ product_id: 2, quantity: 1 }],
+      },
+    });
+    assert.strictEqual(clearCartOrder.status, 201);
+    const cartAfterCheckout = await apiRequest('/cart', { token: quocbaoToken });
+    assert.strictEqual(cartAfterCheckout.status, 200);
+    assert.strictEqual(cartAfterCheckout.json.data.items.length, 0);
+    logPass('Concurrent PUT /api/cart an toàn deadlock + đủ metadata & POST /api/orders (clear_cart: true) xóa giỏ hàng nguyên tử');
+
+    // 6B.7. HIDDEN product review guard (404) & paginated reviews
+    const hiddenReviewGet = await apiRequest('/products/1/reviews');
+    assert.strictEqual(hiddenReviewGet.status, 404);
+    const hiddenReviewPost = await apiRequest('/products/1/reviews', {
+      method: 'POST',
+      token: quocbaoToken,
+      body: { rating: 5, comment: 'Thử đánh giá sản phẩm ẩn' },
+    });
+    assert.strictEqual(hiddenReviewPost.status, 404);
+
+    const pagedReviewRes = await apiRequest('/products/2/reviews?page=1&limit=1');
+    assert.strictEqual(pagedReviewRes.status, 200);
+    assert.strictEqual(pagedReviewRes.json.data.reviews.length, 1);
+    assert.strictEqual(pagedReviewRes.json.data.summary.review_count, 1);
+    assert.strictEqual(pagedReviewRes.json.pagination.page, 1);
+    assert.strictEqual(pagedReviewRes.json.pagination.limit, 1);
+    logPass('Chặn đọc/ghi đánh giá sản phẩm HIDDEN (404) & hỗ trợ phân trang GET /products/:id/reviews');
+
+    // 6B.8. Password reset 5-attempt lockout
+    const quocbaoForgot = await apiRequest('/auth/forgot-password', {
+      method: 'POST',
+      body: { identifier: 'quocbao' },
+    });
+    assert.strictEqual(quocbaoForgot.status, 200);
+    const qbResetCode = quocbaoForgot.json.data.dev_reset_code;
+    const wrongCode = qbResetCode === '000000' ? '111111' : '000000';
+
+    for (let attempt = 1; attempt <= 5; attempt += 1) {
+      const attemptRes = await apiRequest('/auth/reset-password', {
+        method: 'POST',
+        body: {
+          identifier: 'quocbao',
+          reset_code: wrongCode,
+          new_password: 'lockedoutpassword123',
+        },
+      });
+      assert.strictEqual(attemptRes.status, 400);
+      assert.strictEqual(attemptRes.json.code, 'INVALID_RESET_CODE');
+    }
+
+    const lockedCorrectCodeRes = await apiRequest('/auth/reset-password', {
+      method: 'POST',
+      body: {
+        identifier: 'quocbao',
+        reset_code: qbResetCode,
+        new_password: 'lockedoutpassword123',
+      },
+    });
+    assert.strictEqual(lockedCorrectCodeRes.status, 400);
+    assert.strictEqual(lockedCorrectCodeRes.json.code, 'INVALID_RESET_CODE');
+    logPass('Password reset tự động khóa mã sau 5 lần nhập sai liên tiếp');
+
+    // 6B.9. Kiểm tra audit_logs Phase 4 đã ghi nhận đầy đủ PRODUCT/CATEGORY/BRAND/VOUCHER/AUTH
+    const phase4AuditRes = await apiRequest('/admin/audit-logs?page=1&limit=100', {
+      token: adminToken,
+    });
+    assert.strictEqual(phase4AuditRes.status, 200);
+    const auditActions = new Set(phase4AuditRes.json.data.map((row) => row.action));
+    for (const expectedAction of [
+      'PRODUCT_CREATE',
+      'PRODUCT_UPDATE',
+      'PRODUCT_DELETE',
+      'PRODUCT_STOCK_ADJUST',
+      'CATEGORY_CREATE',
+      'BRAND_CREATE',
+      'VOUCHER_CREATE',
+      'PRODUCT_IMAGE_UPLOAD',
+      'PASSWORD_RESET',
+    ]) {
+      assert.ok(auditActions.has(expectedAction), `audit_logs phải chứa action ${expectedAction}`);
+    }
+    logPass('audit_logs ghi nhận đầy đủ PRODUCT_*/CATEGORY_*/BRAND_*/VOUCHER_*/PRODUCT_IMAGE_UPLOAD/PASSWORD_RESET');
+
+    // 6B.10. Phase 5 — Khách tự hủy đơn PENDING đã thanh toán (PAID) -> tự động chuyển payment_status = REFUNDED
+    const paidPendingOrderRes = await apiRequest('/orders', {
+      method: 'POST',
+      token: quocbaoToken,
+      body: {
+        recipient_name: 'Đặng Trần Quốc Bảo',
+        recipient_phone: '0938112233',
+        shipping_address: '102 Nguyễn Văn Linh, Q7, TP.HCM',
+        payment_method: 'BANK_TRANSFER',
+        items: [{ product_id: 2, quantity: 1 }],
+      },
+    });
+    assert.strictEqual(paidPendingOrderRes.status, 201);
+    const paidPendingOrderId = paidPendingOrderRes.json.data.id;
+
+    const markPaidPendingRes = await apiRequest(`/staff/orders/${paidPendingOrderId}/status`, {
+      method: 'PATCH',
+      token: staffToken,
+      body: { payment_status: 'PAID' },
+    });
+    assert.strictEqual(markPaidPendingRes.status, 200);
+    assert.strictEqual(markPaidPendingRes.json.data.payment_status, 'PAID');
+
+    const selfCancelPaidRes = await apiRequest(`/orders/my-orders/${paidPendingOrderId}/cancel`, {
+      method: 'PATCH',
+      token: quocbaoToken,
+      body: { reason: 'Hủy đơn đã chuyển khoản trước khi duyệt' },
+    });
+    assert.strictEqual(selfCancelPaidRes.status, 200);
+    assert.strictEqual(selfCancelPaidRes.json.data.status, 'CANCELLED');
+    assert.strictEqual(selfCancelPaidRes.json.data.payment_status, 'REFUNDED');
+    logPass('PATCH /orders/my-orders/:id/cancel trên đơn PENDING đã PAID tự động cập nhật payment_status = REFUNDED');
 
     // 6C. Kiểm thử Rate Limit 429 RATE_LIMIT_EXCEEDED thực tế trên /api/auth/login
     const prevAuthLimit = process.env.AUTH_RATE_LIMIT_MAX;

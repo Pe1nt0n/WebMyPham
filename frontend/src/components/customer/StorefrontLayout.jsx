@@ -30,7 +30,7 @@ import { useCart } from '../../contexts/CartContext';
 import { useCustomerAuth } from '../../contexts/PortalAuthContext';
 import { useToast } from '../../contexts/ToastContext';
 import { useWishlist } from '../../contexts/WishlistContext';
-import { formatCurrency } from '../../utils/format';
+import { formatCurrency, isValidEmail } from '../../utils/format';
 import { CartDrawer, OPEN_CART_DRAWER_EVENT } from './CartDrawer';
 import { OPEN_QUICK_VIEW_EVENT, ProductQuickViewModal } from './ProductQuickViewModal';
 
@@ -222,8 +222,8 @@ export function StorefrontLayout({ children }) {
     executeKeywordSearch(quickSearch);
   };
 
-  const handleLogout = () => {
-    logout();
+  const handleLogout = async () => {
+    await logout();
     setUserMenuOpen(false);
     setMobileMenuOpen(false);
     toast.info('Hẹn gặp lại quý khách tại Lumière Beauté.');
@@ -233,7 +233,7 @@ export function StorefrontLayout({ children }) {
   const handleNewsletterSubmit = (event) => {
     event.preventDefault();
     const email = newsletterEmail.trim();
-    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    if (!isValidEmail(email)) {
       toast.warning('Vui lòng nhập địa chỉ email hợp lệ để nhận ưu đãi thành viên.');
       return;
     }

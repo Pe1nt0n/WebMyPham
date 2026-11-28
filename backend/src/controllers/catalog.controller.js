@@ -14,6 +14,7 @@ const {
   buildPaginationMeta,
   escapeLikeKeyword,
 } = require('../utils/validators');
+const { attachProductRatings } = require('../services/productRating.service');
 
 /**
  * GET /api/categories — Danh sách danh mục mỹ phẩm kèm số lượng sản phẩm ACTIVE & danh sách brand_ids
@@ -185,17 +186,10 @@ const getProducts = asyncHandler(async (req, res) => {
               p.category_id, c.name AS category_name,
               p.brand_id, b.name AS brand_name, b.origin AS brand_origin,
               p.price, p.stock_quantity, p.volume, p.skin_type,
-              p.description, p.image_url, p.status, p.version, p.created_at,
-              COALESCE(rev.avg_rating, 0) AS avg_rating,
-              COALESCE(rev.review_count, 0) AS review_count
+              p.description, p.image_url, p.status, p.version, p.created_at
        FROM products p
        INNER JOIN categories c ON c.id = p.category_id
        INNER JOIN brands b ON b.id = p.brand_id
-       LEFT JOIN (
-         SELECT product_id, ROUND(AVG(rating), 1) AS avg_rating, COUNT(*) AS review_count
-         FROM product_reviews
-         GROUP BY product_id
-       ) rev ON rev.product_id = p.id
        ${whereSql}
        ORDER BY ${orderByClause}
        ${limitSql}`,
@@ -203,14 +197,7 @@ const getProducts = asyncHandler(async (req, res) => {
     ),
   ]);
 
-  const data = rows.map((row) => ({
-    ...row,
-    price: Number(row.price),
-    stock_quantity: Number(row.stock_quantity),
-    version: Number(row.version),
-    avg_rating: Number(row.avg_rating),
-    review_count: Number(row.review_count),
-  }));
+  const data = await attachProductRatings(pool, rows);
 
   return sendSuccess(res, 200, 'Lấy danh sách sản phẩm thành công', data, {
     pagination: buildPaginationMeta(countRow.total, pagination),
@@ -240,11 +227,12 @@ const getProductById = asyncHandler(async (req, res) => {
      LEFT JOIN (
        SELECT product_id, ROUND(AVG(rating), 1) AS avg_rating, COUNT(*) AS review_count
        FROM product_reviews
+       WHERE product_id = ?
        GROUP BY product_id
      ) rev ON rev.product_id = p.id
      WHERE p.id = ?
      LIMIT 1`,
-    [productId]
+    [productId, productId]
   );
 
   if (rows.length === 0) {

@@ -22,6 +22,7 @@ const {
   validateVoucherRow,
   calculateDiscountAmount,
 } = require('../utils/pricing');
+const { fetchOrderDetailsById } = require('../services/orderQuery.service');
 
 const ALLOWED_PAYMENT_METHODS = ['COD', 'BANK_TRANSFER', 'E_WALLET'];
 const ALLOWED_ORDER_STATUSES = ['PENDING', 'APPROVED', 'SHIPPING', 'DELIVERED', 'CANCELLED'];
@@ -32,65 +33,12 @@ const MAX_TOTAL_AMOUNT = 999999999999.99; // Giới hạn cột DECIMAL(14,2)
  * Hàm phụ trợ truy vấn đầy đủ chi tiết 1 đơn hàng thuộc sở hữu của khách hàng
  */
 async function fetchMyOrderDetail(orderId, customerId, queryExecutor = pool) {
-  const [orderRows] = await queryExecutor.query(
-    `SELECT o.*, s.full_name AS staff_name, cb.full_name AS cancelled_by_name
-     FROM orders o
-     LEFT JOIN users s ON s.id = o.staff_id
-     LEFT JOIN users cb ON cb.id = o.cancelled_by
-     WHERE o.id = ? AND o.customer_id = ?
-     LIMIT 1`,
-    [orderId, customerId]
-  );
-
-  if (orderRows.length === 0) {
-    return null;
-  }
-
-  const order = orderRows[0];
-
-  const [itemRows] = await queryExecutor.query(
-    `SELECT od.id, od.product_id,
-            p.name AS product_name, b.name AS brand_name, p.volume, p.image_url,
-            od.quantity, od.unit_price, od.subtotal
-     FROM order_details od
-     INNER JOIN products p ON p.id = od.product_id
-     INNER JOIN brands b ON b.id = p.brand_id
-     WHERE od.order_id = ?
-     ORDER BY od.id ASC`,
-    [orderId]
-  );
-
-  const [invoiceRows] = await queryExecutor.query(
-    `SELECT id, invoice_code, order_id, issued_by, issued_date, total_amount, note
-     FROM invoices
-     WHERE order_id = ?
-     LIMIT 1`,
-    [orderId]
-  );
-
-  const invoice = invoiceRows[0]
-    ? {
-        ...invoiceRows[0],
-        total_amount: Number(invoiceRows[0].total_amount),
-      }
-    : null;
-
-  return {
-    ...order,
-    subtotal_amount: Number(order.subtotal_amount),
-    shipping_fee: Number(order.shipping_fee),
-    discount_amount: Number(order.discount_amount),
-    voucher_code: order.voucher_code || null,
-    total_amount: Number(order.total_amount),
-    invoice_code: invoice ? invoice.invoice_code : null,
-    invoice,
-    items: itemRows.map((row) => ({
-      ...row,
-      quantity: Number(row.quantity),
-      unit_price: Number(row.unit_price),
-      subtotal: Number(row.subtotal),
-    })),
-  };
+  return fetchOrderDetailsById(queryExecutor, orderId, {
+    customerId,
+    includeCustomerInfo: false,
+    includeStockInfo: false,
+    includeInvoiceCode: true,
+  });
 }
 
 /**
@@ -139,6 +87,10 @@ const createOrder = asyncHandler(async (req, res) => {
   const note = readOptionalString(req.body?.note, 'Ghi chú đơn hàng', 255, errors);
   const rawVoucherCode = readOptionalString(req.body?.voucher_code, 'Mã giảm giá', 40, errors);
   const voucherCode = rawVoucherCode ? rawVoucherCode.toUpperCase() : null;
+  if (req.body?.clear_cart !== undefined && typeof req.body.clear_cart !== 'boolean') {
+    errors.push('Tham số clear_cart phải là kiểu boolean (true/false).');
+  }
+  const shouldClearCart = req.body?.clear_cart === true;
   const rawItems = req.body?.items;
 
   if (!Array.isArray(rawItems) || rawItems.length === 0) {
@@ -256,13 +208,25 @@ const createOrder = asyncHandler(async (req, res) => {
     let discountAmount = 0;
     let appliedVoucherCode = null;
 
+    if (voucherCode || shouldClearCart) {
+      await connection.query('SELECT id FROM users WHERE id = ? FOR UPDATE', [req.user.id]);
+    }
+
     if (voucherCode) {
       const [voucherRows] = await connection.query(
         'SELECT * FROM vouchers WHERE code = ? FOR UPDATE',
         [voucherCode]
       );
       const voucher = voucherRows[0] || null;
-      validateVoucherRow(voucher, subtotalAmount);
+      let userUsedCount = null;
+      if (voucher && voucher.per_user_limit !== null && voucher.per_user_limit !== undefined) {
+        const [[usageRow]] = await connection.query(
+          "SELECT COUNT(*) AS used_count FROM orders WHERE customer_id = ? AND voucher_code = ? AND status <> 'CANCELLED'",
+          [req.user.id, voucher.code]
+        );
+        userUsedCount = Number(usageRow.used_count || 0);
+      }
+      validateVoucherRow(voucher, subtotalAmount, { userUsedCount });
       discountAmount = calculateDiscountAmount(voucher, subtotalAmount);
       appliedVoucherCode = voucher.code;
 
@@ -321,6 +285,10 @@ const createOrder = asyncHandler(async (req, res) => {
        VALUES ?`,
       [detailValues]
     );
+
+    if (shouldClearCart) {
+      await connection.query('DELETE FROM cart_items WHERE user_id = ?', [req.user.id]);
+    }
 
     // Đọc lại bản ghi đơn hàng vừa tạo để có order_date chính xác từ MySQL
     const [[createdOrder]] = await connection.query('SELECT * FROM orders WHERE id = ?', [
@@ -496,7 +464,7 @@ const cancelMyOrder = asyncHandler(async (req, res) => {
     await connection.beginTransaction();
 
     const [orderRows] = await connection.query(
-      'SELECT id, status, voucher_code FROM orders WHERE id = ? AND customer_id = ? FOR UPDATE',
+      'SELECT id, status, payment_status, voucher_code FROM orders WHERE id = ? AND customer_id = ? FOR UPDATE',
       [orderId, req.user.id]
     );
 
@@ -512,16 +480,19 @@ const cancelMyOrder = asyncHandler(async (req, res) => {
       );
     }
 
+    const nextPaymentStatus =
+      orderRows[0].payment_status === 'PAID' ? 'REFUNDED' : orderRows[0].payment_status;
+
     await connection.query(
       `UPDATE orders
-       SET status = 'CANCELLED', cancelled_by = ?, cancelled_at = NOW(), cancel_reason = ?
+       SET status = 'CANCELLED', payment_status = ?, cancelled_by = ?, cancelled_at = NOW(), cancel_reason = ?
        WHERE id = ?`,
-      [req.user.id, cancelReason, orderId]
+      [nextPaymentStatus, req.user.id, cancelReason, orderId]
     );
 
     if (orderRows[0].voucher_code) {
       await connection.query(
-        'UPDATE vouchers SET used_count = GREATEST(0, used_count - 1) WHERE code = ?',
+        'UPDATE vouchers SET used_count = CASE WHEN used_count > 0 THEN used_count - 1 ELSE 0 END WHERE code = ?',
         [orderRows[0].voucher_code]
       );
     }

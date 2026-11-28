@@ -4,6 +4,8 @@
  * cập nhật thông tin / nhập kho (Transaction FOR UPDATE chống Lost Update),
  * và xóa an toàn bảo toàn khóa ngoại (Soft-Hide vs Hard-Delete).
  */
+const fs = require('fs');
+const path = require('path');
 const { pool } = require('../config/db');
 const AppError = require('../utils/AppError');
 const asyncHandler = require('../utils/asyncHandler');
@@ -20,10 +22,39 @@ const {
   escapeLikeKeyword,
   safeRollback,
 } = require('../utils/validators');
-const { recordStockMovement } = require('../utils/audit');
+const { recordStockMovement, recordAuditLog } = require('../utils/audit');
 
 const ALLOWED_PRODUCT_STATUSES = ['ACTIVE', 'HIDDEN'];
 const ALLOWED_STOCK_FILTERS = ['out_of_stock', 'low_stock', 'in_stock'];
+const UPLOAD_PRODUCTS_DIR = path.resolve(__dirname, '../../uploads/products');
+
+async function cleanupOrphanProductImage(imageUrl) {
+  if (typeof imageUrl !== 'string' || !imageUrl.startsWith('/uploads/products/')) {
+    return;
+  }
+  const filename = imageUrl.slice('/uploads/products/'.length);
+  if (!filename || filename === '.gitkeep' || !/^[a-zA-Z0-9._-]+$/.test(filename)) {
+    return;
+  }
+  const targetPath = path.resolve(UPLOAD_PRODUCTS_DIR, filename);
+  if (!targetPath.startsWith(`${UPLOAD_PRODUCTS_DIR}${path.sep}`)) {
+    return;
+  }
+  const [[refRow]] = await pool.query(
+    'SELECT COUNT(*) AS cnt FROM products WHERE image_url = ?',
+    [imageUrl]
+  );
+  if (Number(refRow.cnt) > 0) {
+    return;
+  }
+  try {
+    await fs.promises.unlink(targetPath);
+  } catch (err) {
+    if (err && err.code !== 'ENOENT') {
+      console.error('[UPLOAD CLEANUP ERROR]:', err.message);
+    }
+  }
+}
 
 /**
  * Truy vấn đầy đủ 1 sản phẩm kèm tên danh mục & thương hiệu
@@ -234,28 +265,47 @@ const createProduct = asyncHandler(async (req, res) => {
     throw new AppError(400, 'VALIDATION_ERROR', errors[0], errors);
   }
 
-  await verifyCategoryAndBrand(categoryId, brandId);
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
 
-  const [result] = await pool.query(
-    `INSERT INTO products
-       (name, category_id, brand_id, price, stock_quantity, volume, skin_type, description, image_url, status)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [
-      name,
-      categoryId,
-      brandId,
-      price,
-      stockQuantity,
-      volume,
-      skinType,
-      description,
-      imageUrl,
-      status,
-    ]
-  );
+    await verifyCategoryAndBrand(categoryId, brandId, connection);
 
-  const createdProduct = await fetchProductDetailById(result.insertId);
-  return sendSuccess(res, 201, 'Thêm sản phẩm mới thành công', createdProduct);
+    const [result] = await connection.query(
+      `INSERT INTO products
+         (name, category_id, brand_id, price, stock_quantity, volume, skin_type, description, image_url, status)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        name,
+        categoryId,
+        brandId,
+        price,
+        stockQuantity,
+        volume,
+        skinType,
+        description,
+        imageUrl,
+        status,
+      ]
+    );
+
+    await recordAuditLog(connection, {
+      actorId: req.user.id,
+      action: 'PRODUCT_CREATE',
+      targetType: 'PRODUCT',
+      targetId: result.insertId,
+      details: `Tạo sản phẩm '${name}' (giá ${price}, tồn ${stockQuantity}, ${status})`,
+    });
+
+    const createdProduct = await fetchProductDetailById(result.insertId, connection);
+    await connection.commit();
+    return sendSuccess(res, 201, 'Thêm sản phẩm mới thành công', createdProduct);
+  } catch (error) {
+    await safeRollback(connection);
+    throw error;
+  } finally {
+    connection.release();
+  }
 });
 
 /**
@@ -415,8 +465,20 @@ const updateProduct = asyncHandler(async (req, res) => {
       });
     }
 
+    await recordAuditLog(connection, {
+      actorId: req.user.id,
+      action: 'PRODUCT_UPDATE',
+      targetType: 'PRODUCT',
+      targetId: productId,
+      details: `Cập nhật sản phẩm '${name}' (giá ${price}, tồn ${stockQuantity}, ${status})`,
+    });
+
     const updatedProduct = await fetchProductDetailById(productId, connection);
     await connection.commit();
+
+    if (existing.image_url && existing.image_url !== imageUrl) {
+      await cleanupOrphanProductImage(existing.image_url);
+    }
 
     return sendSuccess(res, 200, 'Cập nhật sản phẩm thành công', updatedProduct);
   } catch (error) {
@@ -495,6 +557,14 @@ const adjustProductStock = asyncHandler(async (req, res) => {
       reason: reason || (delta > 0 ? 'Nhập kho thủ công' : 'Điều chỉnh giảm tồn kho'),
     });
 
+    await recordAuditLog(connection, {
+      actorId: req.user.id,
+      action: 'PRODUCT_STOCK_ADJUST',
+      targetType: 'PRODUCT',
+      targetId: productId,
+      details: `Điều chỉnh tồn kho '${current.name}': ${previousStock} -> ${nextStock} (delta: ${delta > 0 ? `+${delta}` : delta})${reason ? ` | ${reason}` : ''}`,
+    });
+
     const updatedProduct = await fetchProductDetailById(productId, connection);
     await connection.commit();
 
@@ -528,13 +598,15 @@ const deleteProduct = asyncHandler(async (req, res) => {
     await connection.beginTransaction();
 
     const [lockedRows] = await connection.query(
-      'SELECT id FROM products WHERE id = ? FOR UPDATE',
+      'SELECT id, name, image_url FROM products WHERE id = ? FOR UPDATE',
       [productId]
     );
 
     if (lockedRows.length === 0) {
       throw new AppError(404, 'NOT_FOUND', 'Không tìm thấy sản phẩm cần xóa.');
     }
+
+    const existing = lockedRows[0];
 
     const [[usageRow]] = await connection.query(
       'SELECT COUNT(*) AS count FROM order_details WHERE product_id = ?',
@@ -546,6 +618,13 @@ const deleteProduct = asyncHandler(async (req, res) => {
         "UPDATE products SET status = 'HIDDEN', version = version + 1 WHERE id = ?",
         [productId]
       );
+      await recordAuditLog(connection, {
+        actorId: req.user.id,
+        action: 'PRODUCT_DELETE',
+        targetType: 'PRODUCT',
+        targetId: productId,
+        details: `Ẩn sản phẩm '${existing.name}' (SOFT_HIDDEN) do đã phát sinh đơn hàng`,
+      });
       await connection.commit();
 
       return sendSuccess(
@@ -562,7 +641,18 @@ const deleteProduct = asyncHandler(async (req, res) => {
 
     try {
       await connection.query('DELETE FROM products WHERE id = ?', [productId]);
+      await recordAuditLog(connection, {
+        actorId: req.user.id,
+        action: 'PRODUCT_DELETE',
+        targetType: 'PRODUCT',
+        targetId: productId,
+        details: `Xóa vĩnh viễn sản phẩm '${existing.name}'`,
+      });
       await connection.commit();
+
+      if (existing.image_url) {
+        await cleanupOrphanProductImage(existing.image_url);
+      }
 
       return sendSuccess(res, 200, 'Đã xóa sản phẩm khỏi hệ thống.', {
         id: productId,
@@ -575,6 +665,13 @@ const deleteProduct = asyncHandler(async (req, res) => {
           "UPDATE products SET status = 'HIDDEN', version = version + 1 WHERE id = ?",
           [productId]
         );
+        await recordAuditLog(connection, {
+          actorId: req.user.id,
+          action: 'PRODUCT_DELETE',
+          targetType: 'PRODUCT',
+          targetId: productId,
+          details: `Ẩn sản phẩm '${existing.name}' (SOFT_HIDDEN) do ràng buộc khóa ngoại`,
+        });
         await connection.commit();
 
         return sendSuccess(

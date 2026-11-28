@@ -8,7 +8,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { staffApi } from '../../api/clients';
+import { isCanceledRequest, staffApi } from '../../api/clients';
 import {
   formatVietnameseLongDate,
   readVietnameseMoney,
@@ -37,27 +37,35 @@ export function StaffInvoicePrintPage() {
   const [errorMsg, setErrorMsg] = useState('');
   const autoPrintedRef = useRef(false);
 
-  const fetchInvoiceDetail = useCallback(async () => {
-    if (!id) return;
-    try {
-      setLoading(true);
-      setErrorMsg('');
-      const res = await staffApi.get(`/staff/invoices/${id}`);
-      setDetail(res.data?.data || null);
-    } catch (err) {
-      const msg = getApiErrorMessage(
-        err,
-        'Không tìm thấy dữ liệu phiếu hóa đơn bán lẻ.'
-      );
-      setErrorMsg(msg);
-      toast.error(msg);
-    } finally {
-      setLoading(false);
-    }
-  }, [id, toast]);
+  const fetchInvoiceDetail = useCallback(
+    async ({ signal } = {}) => {
+      if (!id) return;
+      try {
+        setLoading(true);
+        setErrorMsg('');
+        const res = await staffApi.get(`/staff/invoices/${id}`, { signal });
+        setDetail(res.data?.data || null);
+      } catch (err) {
+        if (isCanceledRequest(err)) return;
+        const msg = getApiErrorMessage(
+          err,
+          'Không tìm thấy dữ liệu phiếu hóa đơn bán lẻ.'
+        );
+        setErrorMsg(msg);
+        toast.error(msg);
+      } finally {
+        if (!signal?.aborted) {
+          setLoading(false);
+        }
+      }
+    },
+    [id, toast]
+  );
 
   useEffect(() => {
-    fetchInvoiceDetail();
+    const controller = new AbortController();
+    fetchInvoiceDetail({ signal: controller.signal });
+    return () => controller.abort();
   }, [fetchInvoiceDetail]);
 
   // Nếu mở từ nút "In Hóa đơn / PDF" (?autoprint=1), tự động bật hộp thoại window.print() sau khi render xong

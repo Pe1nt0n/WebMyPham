@@ -10,10 +10,13 @@ import {
   UserPlus,
   X,
 } from 'lucide-react';
-import { isValidPhone, ROLE_CONFIG, USER_STATUS_CONFIG } from '../../utils/format';
+import {
+  isValidEmail,
+  isValidPhone,
+  ROLE_CONFIG,
+  USER_STATUS_CONFIG,
+} from '../../utils/format';
 import { useModalDialog } from '../../utils/useModalDialog';
-
-const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 const DEFAULT_ROLES = [
   {
@@ -152,7 +155,7 @@ export function UserFormModal({
       return;
     }
 
-    if (!trimmedEmail || !EMAIL_REGEX.test(trimmedEmail)) {
+    if (!isValidEmail(trimmedEmail)) {
       setFormError('Vui lòng nhập địa chỉ Email hợp lệ.');
       return;
     }

@@ -48,7 +48,7 @@ async function fetchSafeUserById(userId, queryExecutor = pool) {
  * - Nếu truyền role_id sai -> báo lỗi 400 ngay (không âm thầm rơi xuống role_name).
  * - Nếu truyền đồng thời cả role_id và role_name -> kiểm tra hai giá trị phải khớp nhau.
  */
-async function resolveRole(roleIdInput, roleNameInput) {
+async function resolveRole(roleIdInput, roleNameInput, queryExecutor = pool) {
   const hasRoleId =
     roleIdInput !== undefined && roleIdInput !== null && String(roleIdInput).trim() !== '';
   const hasRoleName =
@@ -65,7 +65,7 @@ async function resolveRole(roleIdInput, roleNameInput) {
     if (!Number.isInteger(numericRoleId) || numericRoleId <= 0) {
       throw new AppError(400, 'VALIDATION_ERROR', 'Mã vai trò (role_id) không hợp lệ.');
     }
-    const [[roleRow]] = await pool.query('SELECT id, role_name FROM roles WHERE id = ? LIMIT 1', [
+    const [[roleRow]] = await queryExecutor.query('SELECT id, role_name FROM roles WHERE id = ? LIMIT 1', [
       numericRoleId,
     ]);
     if (!roleRow) {
@@ -80,7 +80,7 @@ async function resolveRole(roleIdInput, roleNameInput) {
       throw new AppError(400, 'VALIDATION_ERROR', 'Tên vai trò (role_name) không hợp lệ.');
     }
     const normalizedName = roleNameInput.trim().toUpperCase();
-    const [[roleRow]] = await pool.query(
+    const [[roleRow]] = await queryExecutor.query(
       'SELECT id, role_name FROM roles WHERE role_name = ? LIMIT 1',
       [normalizedName]
     );
@@ -258,36 +258,47 @@ const createUser = asyncHandler(async (req, res) => {
   }
 
   const targetRole = await resolveRole(req.body?.role_id, req.body?.role_name ?? req.body?.role);
-
-  const [dupRows] = await pool.query(
-    'SELECT username, email FROM users WHERE username = ? OR email = ? LIMIT 1',
-    [username, email]
-  );
-  if (dupRows.length > 0) {
-    const dup = dupRows[0];
-    if (dup.username.toLowerCase() === username.toLowerCase()) {
-      throw new AppError(409, 'DUPLICATE_ENTRY', 'Tên đăng nhập này đã tồn tại trong hệ thống.');
-    }
-    throw new AppError(409, 'DUPLICATE_ENTRY', 'Địa chỉ email này đã tồn tại trong hệ thống.');
-  }
-
   const passwordHash = await bcrypt.hash(req.body.password, 10);
 
-  const [insertResult] = await pool.query(
-    `INSERT INTO users (username, password_hash, full_name, email, phone, address, role_id, status)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-    [username, passwordHash, fullName, email, phone, address, targetRole.id, status]
-  );
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
 
-  const createdUser = await fetchSafeUserById(insertResult.insertId);
-  await recordAuditLog(pool, {
-    actorId: req.user.id,
-    action: 'USER_CREATE',
-    targetType: 'USER',
-    targetId: insertResult.insertId,
-    details: `Tạo tài khoản '${username}' (${targetRole.role_name}, ${status})`,
-  });
-  return sendSuccess(res, 201, 'Tạo tài khoản người dùng thành công', createdUser);
+    const [dupRows] = await connection.query(
+      'SELECT username, email FROM users WHERE username = ? OR email = ? LIMIT 1 FOR UPDATE',
+      [username, email]
+    );
+    if (dupRows.length > 0) {
+      const dup = dupRows[0];
+      if (dup.username.toLowerCase() === username.toLowerCase()) {
+        throw new AppError(409, 'DUPLICATE_ENTRY', 'Tên đăng nhập này đã tồn tại trong hệ thống.');
+      }
+      throw new AppError(409, 'DUPLICATE_ENTRY', 'Địa chỉ email này đã tồn tại trong hệ thống.');
+    }
+
+    const [insertResult] = await connection.query(
+      `INSERT INTO users (username, password_hash, full_name, email, phone, address, role_id, status)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      [username, passwordHash, fullName, email, phone, address, targetRole.id, status]
+    );
+
+    await recordAuditLog(connection, {
+      actorId: req.user.id,
+      action: 'USER_CREATE',
+      targetType: 'USER',
+      targetId: insertResult.insertId,
+      details: `Tạo tài khoản '${username}' (${targetRole.role_name}, ${status})`,
+    });
+
+    const createdUser = await fetchSafeUserById(insertResult.insertId, connection);
+    await connection.commit();
+    return sendSuccess(res, 201, 'Tạo tài khoản người dùng thành công', createdUser);
+  } catch (error) {
+    await safeRollback(connection);
+    throw error;
+  } finally {
+    connection.release();
+  }
 });
 
 /**
@@ -296,146 +307,180 @@ const createUser = asyncHandler(async (req, res) => {
 const updateUser = asyncHandler(async (req, res) => {
   const targetUserId = parseStrictPositiveId(req.params.id, 'Mã người dùng không hợp lệ.');
 
-  const existing = await fetchSafeUserById(targetUserId);
-  if (!existing) {
-    throw new AppError(404, 'NOT_FOUND', 'Không tìm thấy tài khoản người dùng cần cập nhật.');
-  }
+  const connection = await pool.getConnection();
 
-  const errors = [];
+  try {
+    await connection.beginTransaction();
 
-  const fullName =
-    req.body?.full_name !== undefined
-      ? readRequiredString(req.body.full_name, 'Họ và tên', 100, errors)
-      : existing.full_name;
-
-  let email = existing.email;
-  if (req.body?.email !== undefined) {
-    if (typeof req.body.email !== 'string') {
-      errors.push('Địa chỉ email không hợp lệ.');
-    } else {
-      email = req.body.email.trim().toLowerCase();
-      if (!email || email.length > 100 || !EMAIL_REGEX.test(email)) {
-        errors.push('Địa chỉ email không đúng định dạng hoặc vượt quá 100 ký tự.');
-      }
+    // Khóa và đọc bản ghi người dùng mới nhất bên trong Transaction (chống TOCTOU / Lost Update)
+    const [lockedRows] = await connection.query(
+      `SELECT id, username, full_name, email, phone, address, role_id, status
+       FROM users
+       WHERE id = ?
+       FOR UPDATE`,
+      [targetUserId]
+    );
+    if (lockedRows.length === 0) {
+      throw new AppError(404, 'NOT_FOUND', 'Không tìm thấy tài khoản người dùng cần cập nhật.');
     }
-  }
 
-  const phone =
-    req.body?.phone !== undefined
-      ? validatePhoneNumber(req.body.phone, 'Số điện thoại', { required: false, errors })
-      : existing.phone;
+    const existing = lockedRows[0];
+    const [[existingRole]] = await connection.query(
+      'SELECT id, role_name FROM roles WHERE id = ? LIMIT 1',
+      [existing.role_id]
+    );
+    existing.role_name = existingRole ? existingRole.role_name : null;
 
-  const address =
-    req.body?.address !== undefined
-      ? readOptionalString(req.body.address, 'Địa chỉ', 255, errors)
-      : existing.address;
+    const errors = [];
 
-  let nextStatus = existing.status;
-  if (req.body?.status !== undefined && req.body?.status !== null) {
-    if (typeof req.body.status !== 'string' || !req.body.status.trim()) {
-      errors.push("Trạng thái tài khoản chỉ chấp nhận 'ACTIVE' hoặc 'LOCKED'.");
-    } else {
-      nextStatus = req.body.status.trim().toUpperCase();
-      if (!ALLOWED_USER_STATUSES.includes(nextStatus)) {
-        errors.push("Trạng thái tài khoản chỉ chấp nhận 'ACTIVE' hoặc 'LOCKED'.");
-      }
-    }
-  } else if (req.body?.status === null) {
-    errors.push("Trạng thái tài khoản chỉ chấp nhận 'ACTIVE' hoặc 'LOCKED'.");
-  }
+    const fullName =
+      req.body?.full_name !== undefined
+        ? readRequiredString(req.body.full_name, 'Họ và tên', 100, errors)
+        : existing.full_name;
 
-  // Kiểm tra trường mật khẩu tùy chọn (chấp nhận undefined / null / "" là giữ nguyên mật khẩu cũ)
-  let shouldUpdatePassword = false;
-  if (req.body?.password !== undefined && req.body?.password !== null) {
-    if (typeof req.body.password !== 'string') {
-      errors.push('Mật khẩu mới không hợp lệ (bắt buộc là chuỗi ký tự).');
-    } else if (req.body.password !== '') {
-      const pwdErr = getPasswordValidationError(req.body.password, 'Mật khẩu mới');
-      if (pwdErr) {
-        errors.push(pwdErr);
+    let email = existing.email;
+    if (req.body?.email !== undefined) {
+      if (typeof req.body.email !== 'string') {
+        errors.push('Địa chỉ email không hợp lệ.');
       } else {
-        shouldUpdatePassword = true;
+        email = req.body.email.trim().toLowerCase();
+        if (!email || email.length > 100 || !EMAIL_REGEX.test(email)) {
+          errors.push('Địa chỉ email không đúng định dạng hoặc vượt quá 100 ký tự.');
+        }
       }
     }
-  }
 
-  if (errors.length > 0) {
-    throw new AppError(400, 'VALIDATION_ERROR', errors[0], errors);
-  }
+    const phone =
+      req.body?.phone !== undefined
+        ? validatePhoneNumber(req.body.phone, 'Số điện thoại', { required: false, errors })
+        : existing.phone;
 
-  let nextRoleId = existing.role_id;
-  let nextRoleName = existing.role_name;
-  const hasRoleField =
-    (req.body?.role_id !== undefined && req.body?.role_id !== null) ||
-    (req.body?.role_name !== undefined && req.body?.role_name !== null) ||
-    (req.body?.role !== undefined && req.body?.role !== null);
+    const address =
+      req.body?.address !== undefined
+        ? readOptionalString(req.body.address, 'Địa chỉ', 255, errors)
+        : existing.address;
 
-  if (hasRoleField) {
-    const resolved = await resolveRole(req.body?.role_id, req.body?.role_name ?? req.body?.role);
-    nextRoleId = resolved.id;
-    nextRoleName = resolved.role_name;
-  }
-
-  // Quy tắc bảo vệ an toàn quản trị: Admin không được phép tự khóa, tự hạ quyền hoặc tự ghi đè mật khẩu không qua xác minh
-  if (targetUserId === req.user.id) {
-    if (nextStatus === 'LOCKED') {
-      throw new AppError(
-        400,
-        'SELF_ACTION_FORBIDDEN',
-        'Không thể tự khóa tài khoản đang đăng nhập của chính mình!'
-      );
+    let nextStatus = existing.status;
+    if (req.body?.status !== undefined && req.body?.status !== null) {
+      if (typeof req.body.status !== 'string' || !req.body.status.trim()) {
+        errors.push("Trạng thái tài khoản chỉ chấp nhận 'ACTIVE' hoặc 'LOCKED'.");
+      } else {
+        nextStatus = req.body.status.trim().toUpperCase();
+        if (!ALLOWED_USER_STATUSES.includes(nextStatus)) {
+          errors.push("Trạng thái tài khoản chỉ chấp nhận 'ACTIVE' hoặc 'LOCKED'.");
+        }
+      }
+    } else if (req.body?.status === null) {
+      errors.push("Trạng thái tài khoản chỉ chấp nhận 'ACTIVE' hoặc 'LOCKED'.");
     }
-    if (nextRoleName !== 'ADMIN') {
-      throw new AppError(
-        400,
-        'SELF_ACTION_FORBIDDEN',
-        'Không thể tự thay đổi vai trò của chính tài khoản đang đăng nhập!'
-      );
+
+    // Kiểm tra trường mật khẩu tùy chọn (chấp nhận undefined / null / "" là giữ nguyên mật khẩu cũ)
+    let shouldUpdatePassword = false;
+    if (req.body?.password !== undefined && req.body?.password !== null) {
+      if (typeof req.body.password !== 'string') {
+        errors.push('Mật khẩu mới không hợp lệ (bắt buộc là chuỗi ký tự).');
+      } else if (req.body.password !== '') {
+        const pwdErr = getPasswordValidationError(req.body.password, 'Mật khẩu mới');
+        if (pwdErr) {
+          errors.push(pwdErr);
+        } else {
+          shouldUpdatePassword = true;
+        }
+      }
     }
+
+    if (errors.length > 0) {
+      throw new AppError(400, 'VALIDATION_ERROR', errors[0], errors);
+    }
+
+    let nextRoleId = existing.role_id;
+    let nextRoleName = existing.role_name;
+    const hasRoleField =
+      (req.body?.role_id !== undefined && req.body?.role_id !== null) ||
+      (req.body?.role_name !== undefined && req.body?.role_name !== null) ||
+      (req.body?.role !== undefined && req.body?.role !== null);
+
+    if (hasRoleField) {
+      const resolved = await resolveRole(
+        req.body?.role_id,
+        req.body?.role_name ?? req.body?.role,
+        connection
+      );
+      nextRoleId = resolved.id;
+      nextRoleName = resolved.role_name;
+    }
+
+    // Quy tắc bảo vệ an toàn quản trị: Admin không được phép tự khóa, tự hạ quyền hoặc tự ghi đè mật khẩu không qua xác minh
+    if (targetUserId === req.user.id) {
+      if (nextStatus === 'LOCKED') {
+        throw new AppError(
+          400,
+          'SELF_ACTION_FORBIDDEN',
+          'Không thể tự khóa tài khoản đang đăng nhập của chính mình!'
+        );
+      }
+      if (nextRoleName !== 'ADMIN') {
+        throw new AppError(
+          400,
+          'SELF_ACTION_FORBIDDEN',
+          'Không thể tự thay đổi vai trò của chính tài khoản đang đăng nhập!'
+        );
+      }
+      if (shouldUpdatePassword) {
+        throw new AppError(
+          400,
+          'SELF_ACTION_FORBIDDEN',
+          'Để bảo mật phiên quản trị, vui lòng đổi mật khẩu của chính bạn qua chức năng Đổi mật khẩu (/api/auth/change-password) kèm mật khẩu hiện tại.'
+        );
+      }
+    }
+
+    const [dupEmail] = await connection.query(
+      'SELECT id FROM users WHERE email = ? AND id <> ? LIMIT 1',
+      [email, targetUserId]
+    );
+    if (dupEmail.length > 0) {
+      throw new AppError(409, 'DUPLICATE_ENTRY', 'Địa chỉ email này đã thuộc về tài khoản khác.');
+    }
+
     if (shouldUpdatePassword) {
-      throw new AppError(
-        400,
-        'SELF_ACTION_FORBIDDEN',
-        'Để bảo mật phiên quản trị, vui lòng đổi mật khẩu của chính bạn qua chức năng Đổi mật khẩu (/api/auth/change-password) kèm mật khẩu hiện tại.'
+      const newHash = await bcrypt.hash(req.body.password, 10);
+      await connection.query(
+        `UPDATE users
+         SET full_name = ?, email = ?, phone = ?, address = ?, password_hash = ?, role_id = ?, status = ?
+         WHERE id = ?`,
+        [fullName, email, phone, address, newHash, nextRoleId, nextStatus, targetUserId]
+      );
+      await connection.query(
+        'UPDATE password_reset_tokens SET used_at = NOW() WHERE user_id = ? AND used_at IS NULL',
+        [targetUserId]
+      );
+    } else {
+      await connection.query(
+        `UPDATE users
+         SET full_name = ?, email = ?, phone = ?, address = ?, role_id = ?, status = ?
+         WHERE id = ?`,
+        [fullName, email, phone, address, nextRoleId, nextStatus, targetUserId]
       );
     }
-  }
 
-  // Kiểm tra trùng email với người dùng khác
-  const [dupEmail] = await pool.query(
-    'SELECT id FROM users WHERE email = ? AND id <> ? LIMIT 1',
-    [email, targetUserId]
-  );
-  if (dupEmail.length > 0) {
-    throw new AppError(409, 'DUPLICATE_ENTRY', 'Địa chỉ email này đã thuộc về tài khoản khác.');
-  }
+    await recordAuditLog(connection, {
+      actorId: req.user.id,
+      action: 'USER_UPDATE',
+      targetType: 'USER',
+      targetId: targetUserId,
+      details: `Cập nhật tài khoản '${existing.username}' (role: ${nextRoleName}, status: ${nextStatus}${shouldUpdatePassword ? ', đã đặt lại mật khẩu' : ''})`,
+    });
 
-  if (shouldUpdatePassword) {
-    const newHash = await bcrypt.hash(req.body.password, 10);
-    await pool.query(
-      `UPDATE users
-       SET full_name = ?, email = ?, phone = ?, address = ?, password_hash = ?, role_id = ?, status = ?
-       WHERE id = ?`,
-      [fullName, email, phone, address, newHash, nextRoleId, nextStatus, targetUserId]
-    );
-  } else {
-    await pool.query(
-      `UPDATE users
-       SET full_name = ?, email = ?, phone = ?, address = ?, role_id = ?, status = ?
-       WHERE id = ?`,
-      [fullName, email, phone, address, nextRoleId, nextStatus, targetUserId]
-    );
+    const updatedUser = await fetchSafeUserById(targetUserId, connection);
+    await connection.commit();
+    return sendSuccess(res, 200, 'Cập nhật thông tin tài khoản thành công', updatedUser);
+  } catch (error) {
+    await safeRollback(connection);
+    throw error;
+  } finally {
+    connection.release();
   }
-
-  const updatedUser = await fetchSafeUserById(targetUserId);
-  await recordAuditLog(pool, {
-    actorId: req.user.id,
-    action: 'USER_UPDATE',
-    targetType: 'USER',
-    targetId: targetUserId,
-    details: `Cập nhật tài khoản '${existing.username}' (role: ${nextRoleName}, status: ${nextStatus})`,
-  });
-  return sendSuccess(res, 200, 'Cập nhật thông tin tài khoản thành công', updatedUser);
 });
 
 /**
@@ -452,24 +497,39 @@ const changeUserRole = asyncHandler(async (req, res) => {
     );
   }
 
-  const existing = await fetchSafeUserById(targetUserId);
-  if (!existing) {
-    throw new AppError(404, 'NOT_FOUND', 'Không tìm thấy tài khoản người dùng.');
-  }
-
   const targetRole = await resolveRole(req.body?.role_id, req.body?.role_name ?? req.body?.role);
+  const connection = await pool.getConnection();
 
-  await pool.query('UPDATE users SET role_id = ? WHERE id = ?', [targetRole.id, targetUserId]);
+  try {
+    await connection.beginTransaction();
 
-  const updatedUser = await fetchSafeUserById(targetUserId);
-  await recordAuditLog(pool, {
-    actorId: req.user.id,
-    action: 'USER_ROLE_CHANGE',
-    targetType: 'USER',
-    targetId: targetUserId,
-    details: `Đổi vai trò '${existing.username}': ${existing.role_name} -> ${targetRole.role_name}`,
-  });
-  return sendSuccess(res, 200, 'Cập nhật vai trò thành công', updatedUser);
+    const existing = await fetchSafeUserById(targetUserId, connection);
+    if (!existing) {
+      throw new AppError(404, 'NOT_FOUND', 'Không tìm thấy tài khoản người dùng.');
+    }
+
+    await connection.query('UPDATE users SET role_id = ? WHERE id = ?', [
+      targetRole.id,
+      targetUserId,
+    ]);
+
+    await recordAuditLog(connection, {
+      actorId: req.user.id,
+      action: 'USER_ROLE_CHANGE',
+      targetType: 'USER',
+      targetId: targetUserId,
+      details: `Đổi vai trò '${existing.username}': ${existing.role_name} -> ${targetRole.role_name}`,
+    });
+
+    const updatedUser = await fetchSafeUserById(targetUserId, connection);
+    await connection.commit();
+    return sendSuccess(res, 200, 'Cập nhật vai trò thành công', updatedUser);
+  } catch (error) {
+    await safeRollback(connection);
+    throw error;
+  } finally {
+    connection.release();
+  }
 });
 
 /**
@@ -496,22 +556,34 @@ const changeUserStatus = asyncHandler(async (req, res) => {
     throw new AppError(400, 'SELF_ACTION_FORBIDDEN', selfMsg);
   }
 
-  const existing = await fetchSafeUserById(targetUserId);
-  if (!existing) {
-    throw new AppError(404, 'NOT_FOUND', 'Không tìm thấy tài khoản người dùng.');
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+
+    const existing = await fetchSafeUserById(targetUserId, connection);
+    if (!existing) {
+      throw new AppError(404, 'NOT_FOUND', 'Không tìm thấy tài khoản người dùng.');
+    }
+
+    await connection.query('UPDATE users SET status = ? WHERE id = ?', [nextStatus, targetUserId]);
+
+    await recordAuditLog(connection, {
+      actorId: req.user.id,
+      action: 'USER_STATUS_CHANGE',
+      targetType: 'USER',
+      targetId: targetUserId,
+      details: `Đổi trạng thái '${existing.username}': ${existing.status} -> ${nextStatus}`,
+    });
+
+    const updatedUser = await fetchSafeUserById(targetUserId, connection);
+    await connection.commit();
+    return sendSuccess(res, 200, 'Đã cập nhật trạng thái tài khoản thành công', updatedUser);
+  } catch (error) {
+    await safeRollback(connection);
+    throw error;
+  } finally {
+    connection.release();
   }
-
-  await pool.query('UPDATE users SET status = ? WHERE id = ?', [nextStatus, targetUserId]);
-
-  const updatedUser = await fetchSafeUserById(targetUserId);
-  await recordAuditLog(pool, {
-    actorId: req.user.id,
-    action: 'USER_STATUS_CHANGE',
-    targetType: 'USER',
-    targetId: targetUserId,
-    details: `Đổi trạng thái '${existing.username}': ${existing.status} -> ${nextStatus}`,
-  });
-  return sendSuccess(res, 200, 'Đã cập nhật trạng thái tài khoản thành công', updatedUser);
 });
 
 /**

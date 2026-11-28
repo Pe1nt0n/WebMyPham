@@ -2,7 +2,7 @@
  * Script khởi tạo & khôi phục Cơ sở dữ liệu mẫu (npm run db:init)
  * - Tự động đọc kịch bản SQL chuẩn từ ../database/database.sql
  * - Kết nối vào MySQL Server (hỗ trợ cả Docker lẫn XAMPP dùng mật khẩu rỗng DB_PASSWORD=)
- * - Chạy toàn bộ câu lệnh CREATE DATABASE, DROP/CREATE 8 bảng và nạp lại Seed Data sạch 100%
+ * - Chạy toàn bộ câu lệnh CREATE DATABASE, DROP/CREATE 16 bảng và nạp lại Seed Data sạch 100%
  */
 const fs = require('fs');
 const path = require('path');

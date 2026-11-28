@@ -3,7 +3,7 @@
  * Tổng hợp các chỉ số KPI kinh doanh, biểu đồ doanh thu theo ngày/tháng và Top sản phẩm bán chạy.
  * Quy tắc kế toán cốt lõi:
  *   - Doanh thu thực nhận (total_revenue, revenue_chart, top_products, total_items_sold)
- *     CHỈ TÍNH TRÊN CÁC ĐƠN HÀNG ĐANG Ở TRẠNG THÁI 'APPROVED'.
+ *     CHỈ TÍNH TRÊN CÁC ĐƠN HÀNG ĐÃ XÁC NHẬN ('APPROVED', 'SHIPPING', 'DELIVERED').
  *   - Các đơn 'PENDING' hoặc 'CANCELLED' (kể cả đơn đã duyệt nhưng sau đó hủy hoàn kho)
  *     đều tự động bị loại khỏi doanh thu.
  *   - Hỗ trợ nhận from_date / to_date cả định dạng YYYY-MM-DD lẫn DD/MM/YYYY.
@@ -13,7 +13,7 @@ const AppError = require('../utils/AppError');
 const asyncHandler = require('../utils/asyncHandler');
 const { parseDateRange } = require('../utils/dateParser');
 const { sendSuccess } = require('../utils/response');
-const { buildCsv, formatDateTimeCsv } = require('../utils/csv');
+const { MAX_CSV_ROWS, buildCsv, formatDateTimeCsv } = require('../utils/csv');
 
 /**
  * Chuyển chuỗi period ('YYYY-MM' hoặc 'YYYY-MM-DD') sang nhãn hiển thị tiếng Việt ('MM/YYYY' hoặc 'DD/MM/YYYY')
@@ -207,9 +207,13 @@ const exportRevenueCsv = asyncHandler(async (req, res) => {
      LEFT JOIN invoices i ON i.order_id = o.id
      LEFT JOIN users s ON s.id = COALESCE(i.issued_by, o.staff_id)
      WHERE ${conditions.join(' AND ')}
-     ORDER BY o.order_date DESC, o.id DESC`,
-    params
+     ORDER BY o.order_date DESC, o.id DESC
+     LIMIT ?`,
+    [...params, MAX_CSV_ROWS + 1]
   );
+
+  const isTruncated = rows.length > MAX_CSV_ROWS;
+  const exportRows = isTruncated ? rows.slice(0, MAX_CSV_ROWS) : rows;
 
   const headers = [
     'Mã hóa đơn',
@@ -228,7 +232,7 @@ const exportRevenueCsv = asyncHandler(async (req, res) => {
     'Nhân viên xử lý',
   ];
 
-  const csvRows = rows.map((row) => [
+  const csvRows = exportRows.map((row) => [
     row.invoice_code || '',
     `#${row.order_id}`,
     formatDateTimeCsv(row.order_date),
@@ -248,6 +252,8 @@ const exportRevenueCsv = asyncHandler(async (req, res) => {
   const csvContent = buildCsv(headers, csvRows);
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
   res.setHeader('Content-Disposition', 'attachment; filename="lumiere-revenue-report.csv"');
+  res.setHeader('X-CSV-Truncated', isTruncated ? 'true' : 'false');
+  res.setHeader('X-CSV-Limit', String(MAX_CSV_ROWS));
   return res.status(200).send(csvContent);
 });
 

@@ -14,8 +14,12 @@ const {
   parsePaginationParams,
   buildPaginationMeta,
   escapeLikeKeyword,
+  safeRollback,
 } = require('../utils/validators');
+const { recordAuditLog } = require('../utils/audit');
 const {
+  parseDateInVietnamTz,
+  formatDateTimeVietnam,
   formatVoucher,
   validateVoucherRow,
   calculateOrderPricing,
@@ -33,20 +37,12 @@ function parseOptionalDateTime(raw, fieldLabel, errors) {
     errors.push(`${fieldLabel} không hợp lệ.`);
     return null;
   }
-  const trimmed = raw.trim();
-  const parsed = new Date(trimmed);
-  if (Number.isNaN(parsed.getTime())) {
+  const formatted = formatDateTimeVietnam(raw.trim());
+  if (!formatted) {
     errors.push(`${fieldLabel} không đúng định dạng ngày giờ hợp lệ.`);
     return null;
   }
-  // Format về chuẩn MySQL DATETIME 'YYYY-MM-DD HH:mm:ss'
-  const yyyy = parsed.getFullYear();
-  const mm = String(parsed.getMonth() + 1).padStart(2, '0');
-  const dd = String(parsed.getDate()).padStart(2, '0');
-  const hh = String(parsed.getHours()).padStart(2, '0');
-  const mi = String(parsed.getMinutes()).padStart(2, '0');
-  const ss = String(parsed.getSeconds()).padStart(2, '0');
-  return `${yyyy}-${mm}-${dd} ${hh}:${mi}:${ss}`;
+  return formatted;
 }
 
 /**
@@ -93,7 +89,20 @@ const validateVoucher = asyncHandler(async (req, res) => {
   ]);
 
   const voucher = rows[0] || null;
-  validateVoucherRow(voucher, subtotal);
+  let userUsedCount = null;
+  if (
+    req.user &&
+    voucher &&
+    voucher.per_user_limit !== null &&
+    voucher.per_user_limit !== undefined
+  ) {
+    const [[usageRow]] = await pool.query(
+      "SELECT COUNT(*) AS used_count FROM orders WHERE customer_id = ? AND voucher_code = ? AND status <> 'CANCELLED'",
+      [req.user.id, voucher.code]
+    );
+    userUsedCount = Number(usageRow.used_count || 0);
+  }
+  validateVoucherRow(voucher, subtotal, { userUsedCount });
 
   const pricing = calculateOrderPricing(subtotal, voucher);
 
@@ -214,9 +223,24 @@ const createVoucher = asyncHandler(async (req, res) => {
     });
   }
 
+  let perUserLimit = null;
+  if (
+    req.body?.per_user_limit !== undefined &&
+    req.body?.per_user_limit !== null &&
+    String(req.body.per_user_limit).trim() !== ''
+  ) {
+    perUserLimit = parseBoundedInt(req.body.per_user_limit, 'Giới hạn lượt mỗi khách hàng', {
+      min: 1,
+      max: 2147483647,
+      errors,
+    });
+  }
+
   const startsAt = parseOptionalDateTime(req.body?.starts_at, 'Thời gian bắt đầu', errors);
   const expiresAt = parseOptionalDateTime(req.body?.expires_at, 'Thời gian kết thúc', errors);
-  if (startsAt && expiresAt && new Date(startsAt) > new Date(expiresAt)) {
+  const startsAtDate = parseDateInVietnamTz(startsAt);
+  const expiresAtDate = parseDateInVietnamTz(expiresAt);
+  if (startsAtDate && expiresAtDate && startsAtDate > expiresAtDate) {
     errors.push('Thời gian bắt đầu không được lớn hơn thời gian kết thúc.');
   }
 
@@ -236,31 +260,53 @@ const createVoucher = asyncHandler(async (req, res) => {
     throw new AppError(400, 'VALIDATION_ERROR', errors[0], errors);
   }
 
-  const [dupRows] = await pool.query('SELECT id FROM vouchers WHERE code = ? LIMIT 1', [code]);
-  if (dupRows.length > 0) {
-    throw new AppError(409, 'DUPLICATE_ENTRY', `Mã giảm giá '${code}' đã tồn tại trong hệ thống.`);
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+
+    const [dupRows] = await connection.query('SELECT id FROM vouchers WHERE code = ? LIMIT 1', [code]);
+    if (dupRows.length > 0) {
+      throw new AppError(409, 'DUPLICATE_ENTRY', `Mã giảm giá '${code}' đã tồn tại trong hệ thống.`);
+    }
+
+    const [result] = await connection.query(
+      `INSERT INTO vouchers
+         (code, description, discount_type, discount_value, min_order_amount, max_discount_amount, usage_limit, per_user_limit, starts_at, expires_at, status)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        code,
+        description,
+        discountType,
+        discountValue,
+        minOrderAmount,
+        maxDiscountAmount,
+        usageLimit,
+        perUserLimit,
+        startsAt,
+        expiresAt,
+        status,
+      ]
+    );
+
+    await recordAuditLog(connection, {
+      actorId: req.user.id,
+      action: 'VOUCHER_CREATE',
+      targetType: 'VOUCHER',
+      targetId: result.insertId,
+      details: `Tạo mã giảm giá '${code}' (${discountType}: ${discountValue})`,
+    });
+
+    const [[created]] = await connection.query('SELECT * FROM vouchers WHERE id = ?', [
+      result.insertId,
+    ]);
+    await connection.commit();
+    return sendSuccess(res, 201, 'Tạo mã giảm giá thành công.', formatVoucher(created));
+  } catch (error) {
+    await safeRollback(connection);
+    throw error;
+  } finally {
+    connection.release();
   }
-
-  const [result] = await pool.query(
-    `INSERT INTO vouchers
-       (code, description, discount_type, discount_value, min_order_amount, max_discount_amount, usage_limit, starts_at, expires_at, status)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [
-      code,
-      description,
-      discountType,
-      discountValue,
-      minOrderAmount,
-      maxDiscountAmount,
-      usageLimit,
-      startsAt,
-      expiresAt,
-      status,
-    ]
-  );
-
-  const [[created]] = await pool.query('SELECT * FROM vouchers WHERE id = ?', [result.insertId]);
-  return sendSuccess(res, 201, 'Tạo mã giảm giá thành công.', formatVoucher(created));
 });
 
 /**
@@ -355,6 +401,29 @@ const updateVoucher = asyncHandler(async (req, res) => {
     }
   }
 
+  if (
+    usageLimit !== null &&
+    Number.isInteger(usageLimit) &&
+    usageLimit < Number(existing.used_count || 0)
+  ) {
+    errors.push(
+      `Giới hạn lượt sử dụng (${usageLimit}) không được nhỏ hơn số lượt đã sử dụng hiện tại (${existing.used_count}).`
+    );
+  }
+
+  let perUserLimit = existing.per_user_limit !== null ? Number(existing.per_user_limit) : null;
+  if (req.body?.per_user_limit !== undefined) {
+    if (req.body.per_user_limit === null || String(req.body.per_user_limit).trim() === '') {
+      perUserLimit = null;
+    } else {
+      perUserLimit = parseBoundedInt(req.body.per_user_limit, 'Giới hạn lượt mỗi khách hàng', {
+        min: 1,
+        max: 2147483647,
+        errors,
+      });
+    }
+  }
+
   const startsAt =
     req.body?.starts_at !== undefined
       ? parseOptionalDateTime(req.body.starts_at, 'Thời gian bắt đầu', errors)
@@ -364,7 +433,9 @@ const updateVoucher = asyncHandler(async (req, res) => {
       ? parseOptionalDateTime(req.body.expires_at, 'Thời gian kết thúc', errors)
       : existing.expires_at;
 
-  if (startsAt && expiresAt && new Date(startsAt) > new Date(expiresAt)) {
+  const startsAtDate = parseDateInVietnamTz(startsAt);
+  const expiresAtDate = parseDateInVietnamTz(expiresAt);
+  if (startsAtDate && expiresAtDate && startsAtDate > expiresAtDate) {
     errors.push('Thời gian bắt đầu không được lớn hơn thời gian kết thúc.');
   }
 
@@ -384,37 +455,57 @@ const updateVoucher = asyncHandler(async (req, res) => {
     throw new AppError(400, 'VALIDATION_ERROR', errors[0], errors);
   }
 
-  const [dupRows] = await pool.query(
-    'SELECT id FROM vouchers WHERE code = ? AND id <> ? LIMIT 1',
-    [code, voucherId]
-  );
-  if (dupRows.length > 0) {
-    throw new AppError(409, 'DUPLICATE_ENTRY', `Mã giảm giá '${code}' đã tồn tại trong hệ thống.`);
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+
+    const [dupRows] = await connection.query(
+      'SELECT id FROM vouchers WHERE code = ? AND id <> ? LIMIT 1',
+      [code, voucherId]
+    );
+    if (dupRows.length > 0) {
+      throw new AppError(409, 'DUPLICATE_ENTRY', `Mã giảm giá '${code}' đã tồn tại trong hệ thống.`);
+    }
+
+    await connection.query(
+      `UPDATE vouchers
+       SET code = ?, description = ?, discount_type = ?, discount_value = ?,
+           min_order_amount = ?, max_discount_amount = ?, usage_limit = ?, per_user_limit = ?,
+           starts_at = ?, expires_at = ?, status = ?
+       WHERE id = ?`,
+      [
+        code,
+        description,
+        discountType,
+        discountValue,
+        minOrderAmount,
+        maxDiscountAmount,
+        usageLimit,
+        perUserLimit,
+        startsAt,
+        expiresAt,
+        status,
+        voucherId,
+      ]
+    );
+
+    await recordAuditLog(connection, {
+      actorId: req.user.id,
+      action: 'VOUCHER_UPDATE',
+      targetType: 'VOUCHER',
+      targetId: voucherId,
+      details: `Cập nhật mã giảm giá '${code}' (${discountType}: ${discountValue}, ${status})`,
+    });
+
+    const [[updated]] = await connection.query('SELECT * FROM vouchers WHERE id = ?', [voucherId]);
+    await connection.commit();
+    return sendSuccess(res, 200, 'Cập nhật mã giảm giá thành công.', formatVoucher(updated));
+  } catch (error) {
+    await safeRollback(connection);
+    throw error;
+  } finally {
+    connection.release();
   }
-
-  await pool.query(
-    `UPDATE vouchers
-     SET code = ?, description = ?, discount_type = ?, discount_value = ?,
-         min_order_amount = ?, max_discount_amount = ?, usage_limit = ?,
-         starts_at = ?, expires_at = ?, status = ?
-     WHERE id = ?`,
-    [
-      code,
-      description,
-      discountType,
-      discountValue,
-      minOrderAmount,
-      maxDiscountAmount,
-      usageLimit,
-      startsAt,
-      expiresAt,
-      status,
-      voucherId,
-    ]
-  );
-
-  const [[updated]] = await pool.query('SELECT * FROM vouchers WHERE id = ?', [voucherId]);
-  return sendSuccess(res, 200, 'Cập nhật mã giảm giá thành công.', formatVoucher(updated));
 });
 
 /**
@@ -423,15 +514,37 @@ const updateVoucher = asyncHandler(async (req, res) => {
 const deleteVoucher = asyncHandler(async (req, res) => {
   const voucherId = parseStrictPositiveId(req.params.id, 'Mã voucher không hợp lệ.');
 
-  const [result] = await pool.query('DELETE FROM vouchers WHERE id = ?', [voucherId]);
-  if (result.affectedRows === 0) {
-    throw new AppError(404, 'NOT_FOUND', 'Không tìm thấy mã giảm giá cần xóa.');
-  }
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
 
-  return sendSuccess(res, 200, 'Đã xóa mã giảm giá thành công.', {
-    id: voucherId,
-    action: 'DELETED',
-  });
+    const [rows] = await connection.query('SELECT id, code FROM vouchers WHERE id = ? FOR UPDATE', [
+      voucherId,
+    ]);
+    if (rows.length === 0) {
+      throw new AppError(404, 'NOT_FOUND', 'Không tìm thấy mã giảm giá cần xóa.');
+    }
+
+    await connection.query('DELETE FROM vouchers WHERE id = ?', [voucherId]);
+    await recordAuditLog(connection, {
+      actorId: req.user.id,
+      action: 'VOUCHER_DELETE',
+      targetType: 'VOUCHER',
+      targetId: voucherId,
+      details: `Xóa mã giảm giá '${rows[0].code}'`,
+    });
+
+    await connection.commit();
+    return sendSuccess(res, 200, 'Đã xóa mã giảm giá thành công.', {
+      id: voucherId,
+      action: 'DELETED',
+    });
+  } catch (error) {
+    await safeRollback(connection);
+    throw error;
+  } finally {
+    connection.release();
+  }
 });
 
 module.exports = {

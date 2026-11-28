@@ -7,6 +7,10 @@ const staffInvoiceController = require('../controllers/staffInvoice.controller')
 const staffReportController = require('../controllers/staffReport.controller');
 const voucherController = require('../controllers/voucher.controller');
 const { authenticate, authorizeRoles } = require('../middlewares/auth.middleware');
+const {
+  uploadImageRateLimiter,
+  csvExportRateLimiter,
+} = require('../middlewares/rateLimit.middleware');
 
 const router = express.Router();
 
@@ -25,7 +29,7 @@ router.put('/brands/:id', staffTaxonomyController.updateBrand);
 router.delete('/brands/:id', staffTaxonomyController.deleteBrand);
 
 // Tải ảnh sản phẩm trực tiếp (lưu cục bộ tại /uploads/products/)
-router.post('/uploads/product-image', staffUploadController.uploadProductImage);
+router.post('/uploads/product-image', uploadImageRateLimiter, staffUploadController.uploadProductImage);
 
 // 5.1. Quản lý Sản phẩm & Tồn kho
 router.get('/products', staffProductController.getStaffProducts);
@@ -37,7 +41,7 @@ router.get('/stock-movements', staffProductController.getStockMovements);
 
 // 5.2. Xử lý Đơn hàng & Transaction Kho - Hóa đơn - Vận chuyển - Thanh toán
 router.get('/orders', staffOrderController.getStaffOrders);
-router.get('/orders/export-csv', staffOrderController.exportOrdersCsv);
+router.get('/orders/export-csv', csvExportRateLimiter, staffOrderController.exportOrdersCsv);
 router.get('/orders/:id', staffOrderController.getStaffOrderById);
 router.patch('/orders/:id/approve', staffOrderController.approveOrder);
 router.patch('/orders/:id/status', staffOrderController.updateOrderStatus);
@@ -49,7 +53,7 @@ router.get('/invoices/:id', staffInvoiceController.getInvoiceById);
 
 // 5.4. Thống kê & Báo cáo Doanh thu + Xuất CSV
 router.get('/reports/summary', staffReportController.getReportSummary);
-router.get('/reports/export-csv', staffReportController.exportRevenueCsv);
+router.get('/reports/export-csv', csvExportRateLimiter, staffReportController.exportRevenueCsv);
 
 // 5.5. Quản lý Mã giảm giá (Vouchers)
 router.get('/vouchers', voucherController.getStaffVouchers);

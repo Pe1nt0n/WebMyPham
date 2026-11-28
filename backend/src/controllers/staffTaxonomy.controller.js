@@ -12,6 +12,7 @@ const {
   parseStrictPositiveId,
   safeRollback,
 } = require('../utils/validators');
+const { recordAuditLog } = require('../utils/audit');
 
 /**
  * GET /api/staff/categories — Danh sách danh mục kèm tổng số sản phẩm (cả ACTIVE & HIDDEN)
@@ -46,29 +47,48 @@ const createCategory = asyncHandler(async (req, res) => {
     throw new AppError(400, 'VALIDATION_ERROR', errors[0], errors);
   }
 
-  const [dupRows] = await pool.query(
-    'SELECT id FROM categories WHERE LOWER(name) = LOWER(?) LIMIT 1',
-    [name]
-  );
-  if (dupRows.length > 0) {
-    throw new AppError(
-      409,
-      'DUPLICATE_ENTRY',
-      `Danh mục '${name}' đã tồn tại trong hệ thống.`
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+
+    const [dupRows] = await connection.query(
+      'SELECT id FROM categories WHERE LOWER(name) = LOWER(?) LIMIT 1',
+      [name]
     );
+    if (dupRows.length > 0) {
+      throw new AppError(
+        409,
+        'DUPLICATE_ENTRY',
+        `Danh mục '${name}' đã tồn tại trong hệ thống.`
+      );
+    }
+
+    const [result] = await connection.query(
+      'INSERT INTO categories (name, description) VALUES (?, ?)',
+      [name, description]
+    );
+
+    await recordAuditLog(connection, {
+      actorId: req.user.id,
+      action: 'CATEGORY_CREATE',
+      targetType: 'CATEGORY',
+      targetId: result.insertId,
+      details: `Tạo danh mục '${name}'`,
+    });
+
+    await connection.commit();
+    return sendSuccess(res, 201, 'Thêm danh mục mỹ phẩm thành công', {
+      id: result.insertId,
+      name,
+      description,
+      product_count: 0,
+    });
+  } catch (error) {
+    await safeRollback(connection);
+    throw error;
+  } finally {
+    connection.release();
   }
-
-  const [result] = await pool.query(
-    'INSERT INTO categories (name, description) VALUES (?, ?)',
-    [name, description]
-  );
-
-  return sendSuccess(res, 201, 'Thêm danh mục mỹ phẩm thành công', {
-    id: result.insertId,
-    name,
-    description,
-    product_count: 0,
-  });
 });
 
 /**
@@ -76,59 +96,78 @@ const createCategory = asyncHandler(async (req, res) => {
  */
 const updateCategory = asyncHandler(async (req, res) => {
   const categoryId = parseStrictPositiveId(req.params.id, 'Mã danh mục không hợp lệ.');
+  const connection = await pool.getConnection();
 
-  const [existingRows] = await pool.query(
-    'SELECT id, name, description FROM categories WHERE id = ? LIMIT 1',
-    [categoryId]
-  );
-  if (existingRows.length === 0) {
-    throw new AppError(404, 'NOT_FOUND', 'Không tìm thấy danh mục cần cập nhật.');
-  }
+  try {
+    await connection.beginTransaction();
 
-  const existing = existingRows[0];
-  const errors = [];
-  const name =
-    req.body?.name !== undefined
-      ? readRequiredString(req.body.name, 'Tên danh mục', 100, errors)
-      : existing.name;
-  const description =
-    req.body?.description !== undefined
-      ? readOptionalString(req.body.description, 'Mô tả danh mục', 255, errors)
-      : existing.description;
-
-  if (errors.length > 0) {
-    throw new AppError(400, 'VALIDATION_ERROR', errors[0], errors);
-  }
-
-  const [dupRows] = await pool.query(
-    'SELECT id FROM categories WHERE LOWER(name) = LOWER(?) AND id <> ? LIMIT 1',
-    [name, categoryId]
-  );
-  if (dupRows.length > 0) {
-    throw new AppError(
-      409,
-      'DUPLICATE_ENTRY',
-      `Danh mục '${name}' đã tồn tại trong hệ thống.`
+    const [existingRows] = await connection.query(
+      'SELECT id, name, description FROM categories WHERE id = ? LIMIT 1 FOR UPDATE',
+      [categoryId]
     );
+    if (existingRows.length === 0) {
+      throw new AppError(404, 'NOT_FOUND', 'Không tìm thấy danh mục cần cập nhật.');
+    }
+
+    const existing = existingRows[0];
+    const errors = [];
+    const name =
+      req.body?.name !== undefined
+        ? readRequiredString(req.body.name, 'Tên danh mục', 100, errors)
+        : existing.name;
+    const description =
+      req.body?.description !== undefined
+        ? readOptionalString(req.body.description, 'Mô tả danh mục', 255, errors)
+        : existing.description;
+
+    if (errors.length > 0) {
+      throw new AppError(400, 'VALIDATION_ERROR', errors[0], errors);
+    }
+
+    const [dupRows] = await connection.query(
+      'SELECT id FROM categories WHERE LOWER(name) = LOWER(?) AND id <> ? LIMIT 1',
+      [name, categoryId]
+    );
+    if (dupRows.length > 0) {
+      throw new AppError(
+        409,
+        'DUPLICATE_ENTRY',
+        `Danh mục '${name}' đã tồn tại trong hệ thống.`
+      );
+    }
+
+    await connection.query('UPDATE categories SET name = ?, description = ? WHERE id = ?', [
+      name,
+      description,
+      categoryId,
+    ]);
+
+    await recordAuditLog(connection, {
+      actorId: req.user.id,
+      action: 'CATEGORY_UPDATE',
+      targetType: 'CATEGORY',
+      targetId: categoryId,
+      details: `Cập nhật danh mục '${existing.name}' -> '${name}'`,
+    });
+
+    const [[countRow]] = await connection.query(
+      'SELECT COUNT(*) AS product_count FROM products WHERE category_id = ?',
+      [categoryId]
+    );
+
+    await connection.commit();
+    return sendSuccess(res, 200, 'Cập nhật danh mục mỹ phẩm thành công', {
+      id: categoryId,
+      name,
+      description,
+      product_count: Number(countRow.product_count),
+    });
+  } catch (error) {
+    await safeRollback(connection);
+    throw error;
+  } finally {
+    connection.release();
   }
-
-  await pool.query('UPDATE categories SET name = ?, description = ? WHERE id = ?', [
-    name,
-    description,
-    categoryId,
-  ]);
-
-  const [[countRow]] = await pool.query(
-    'SELECT COUNT(*) AS product_count FROM products WHERE category_id = ?',
-    [categoryId]
-  );
-
-  return sendSuccess(res, 200, 'Cập nhật danh mục mỹ phẩm thành công', {
-    id: categoryId,
-    name,
-    description,
-    product_count: Number(countRow.product_count),
-  });
 });
 
 /**
@@ -165,6 +204,13 @@ const deleteCategory = asyncHandler(async (req, res) => {
     }
 
     await connection.query('DELETE FROM categories WHERE id = ?', [categoryId]);
+    await recordAuditLog(connection, {
+      actorId: req.user.id,
+      action: 'CATEGORY_DELETE',
+      targetType: 'CATEGORY',
+      targetId: categoryId,
+      details: `Xóa danh mục '${category.name}'`,
+    });
     await connection.commit();
 
     return sendSuccess(res, 200, 'Đã xóa danh mục mỹ phẩm thành công.', {
@@ -213,30 +259,49 @@ const createBrand = asyncHandler(async (req, res) => {
     throw new AppError(400, 'VALIDATION_ERROR', errors[0], errors);
   }
 
-  const [dupRows] = await pool.query(
-    'SELECT id FROM brands WHERE LOWER(name) = LOWER(?) LIMIT 1',
-    [name]
-  );
-  if (dupRows.length > 0) {
-    throw new AppError(
-      409,
-      'DUPLICATE_ENTRY',
-      `Thương hiệu '${name}' đã tồn tại trong hệ thống.`
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+
+    const [dupRows] = await connection.query(
+      'SELECT id FROM brands WHERE LOWER(name) = LOWER(?) LIMIT 1',
+      [name]
     );
+    if (dupRows.length > 0) {
+      throw new AppError(
+        409,
+        'DUPLICATE_ENTRY',
+        `Thương hiệu '${name}' đã tồn tại trong hệ thống.`
+      );
+    }
+
+    const [result] = await connection.query(
+      'INSERT INTO brands (name, origin, description) VALUES (?, ?, ?)',
+      [name, origin, description]
+    );
+
+    await recordAuditLog(connection, {
+      actorId: req.user.id,
+      action: 'BRAND_CREATE',
+      targetType: 'BRAND',
+      targetId: result.insertId,
+      details: `Tạo thương hiệu '${name}'${origin ? ` (${origin})` : ''}`,
+    });
+
+    await connection.commit();
+    return sendSuccess(res, 201, 'Thêm thương hiệu mới thành công', {
+      id: result.insertId,
+      name,
+      origin,
+      description,
+      product_count: 0,
+    });
+  } catch (error) {
+    await safeRollback(connection);
+    throw error;
+  } finally {
+    connection.release();
   }
-
-  const [result] = await pool.query(
-    'INSERT INTO brands (name, origin, description) VALUES (?, ?, ?)',
-    [name, origin, description]
-  );
-
-  return sendSuccess(res, 201, 'Thêm thương hiệu mới thành công', {
-    id: result.insertId,
-    name,
-    origin,
-    description,
-    product_count: 0,
-  });
 });
 
 /**
@@ -244,65 +309,84 @@ const createBrand = asyncHandler(async (req, res) => {
  */
 const updateBrand = asyncHandler(async (req, res) => {
   const brandId = parseStrictPositiveId(req.params.id, 'Mã thương hiệu không hợp lệ.');
+  const connection = await pool.getConnection();
 
-  const [existingRows] = await pool.query(
-    'SELECT id, name, origin, description FROM brands WHERE id = ? LIMIT 1',
-    [brandId]
-  );
-  if (existingRows.length === 0) {
-    throw new AppError(404, 'NOT_FOUND', 'Không tìm thấy thương hiệu cần cập nhật.');
-  }
+  try {
+    await connection.beginTransaction();
 
-  const existing = existingRows[0];
-  const errors = [];
-  const name =
-    req.body?.name !== undefined
-      ? readRequiredString(req.body.name, 'Tên thương hiệu', 100, errors)
-      : existing.name;
-  const origin =
-    req.body?.origin !== undefined
-      ? readOptionalString(req.body.origin, 'Xuất xứ thương hiệu', 100, errors)
-      : existing.origin;
-  const description =
-    req.body?.description !== undefined
-      ? readOptionalString(req.body.description, 'Mô tả thương hiệu', 255, errors)
-      : existing.description;
-
-  if (errors.length > 0) {
-    throw new AppError(400, 'VALIDATION_ERROR', errors[0], errors);
-  }
-
-  const [dupRows] = await pool.query(
-    'SELECT id FROM brands WHERE LOWER(name) = LOWER(?) AND id <> ? LIMIT 1',
-    [name, brandId]
-  );
-  if (dupRows.length > 0) {
-    throw new AppError(
-      409,
-      'DUPLICATE_ENTRY',
-      `Thương hiệu '${name}' đã tồn tại trong hệ thống.`
+    const [existingRows] = await connection.query(
+      'SELECT id, name, origin, description FROM brands WHERE id = ? LIMIT 1 FOR UPDATE',
+      [brandId]
     );
+    if (existingRows.length === 0) {
+      throw new AppError(404, 'NOT_FOUND', 'Không tìm thấy thương hiệu cần cập nhật.');
+    }
+
+    const existing = existingRows[0];
+    const errors = [];
+    const name =
+      req.body?.name !== undefined
+        ? readRequiredString(req.body.name, 'Tên thương hiệu', 100, errors)
+        : existing.name;
+    const origin =
+      req.body?.origin !== undefined
+        ? readOptionalString(req.body.origin, 'Xuất xứ thương hiệu', 100, errors)
+        : existing.origin;
+    const description =
+      req.body?.description !== undefined
+        ? readOptionalString(req.body.description, 'Mô tả thương hiệu', 255, errors)
+        : existing.description;
+
+    if (errors.length > 0) {
+      throw new AppError(400, 'VALIDATION_ERROR', errors[0], errors);
+    }
+
+    const [dupRows] = await connection.query(
+      'SELECT id FROM brands WHERE LOWER(name) = LOWER(?) AND id <> ? LIMIT 1',
+      [name, brandId]
+    );
+    if (dupRows.length > 0) {
+      throw new AppError(
+        409,
+        'DUPLICATE_ENTRY',
+        `Thương hiệu '${name}' đã tồn tại trong hệ thống.`
+      );
+    }
+
+    await connection.query('UPDATE brands SET name = ?, origin = ?, description = ? WHERE id = ?', [
+      name,
+      origin,
+      description,
+      brandId,
+    ]);
+
+    await recordAuditLog(connection, {
+      actorId: req.user.id,
+      action: 'BRAND_UPDATE',
+      targetType: 'BRAND',
+      targetId: brandId,
+      details: `Cập nhật thương hiệu '${existing.name}' -> '${name}'`,
+    });
+
+    const [[countRow]] = await connection.query(
+      'SELECT COUNT(*) AS product_count FROM products WHERE brand_id = ?',
+      [brandId]
+    );
+
+    await connection.commit();
+    return sendSuccess(res, 200, 'Cập nhật thương hiệu thành công', {
+      id: brandId,
+      name,
+      origin,
+      description,
+      product_count: Number(countRow.product_count),
+    });
+  } catch (error) {
+    await safeRollback(connection);
+    throw error;
+  } finally {
+    connection.release();
   }
-
-  await pool.query('UPDATE brands SET name = ?, origin = ?, description = ? WHERE id = ?', [
-    name,
-    origin,
-    description,
-    brandId,
-  ]);
-
-  const [[countRow]] = await pool.query(
-    'SELECT COUNT(*) AS product_count FROM products WHERE brand_id = ?',
-    [brandId]
-  );
-
-  return sendSuccess(res, 200, 'Cập nhật thương hiệu thành công', {
-    id: brandId,
-    name,
-    origin,
-    description,
-    product_count: Number(countRow.product_count),
-  });
 });
 
 /**
@@ -339,6 +423,13 @@ const deleteBrand = asyncHandler(async (req, res) => {
     }
 
     await connection.query('DELETE FROM brands WHERE id = ?', [brandId]);
+    await recordAuditLog(connection, {
+      actorId: req.user.id,
+      action: 'BRAND_DELETE',
+      targetType: 'BRAND',
+      targetId: brandId,
+      details: `Xóa thương hiệu '${brand.name}'`,
+    });
     await connection.commit();
 
     return sendSuccess(res, 200, 'Đã xóa thương hiệu thành công.', {

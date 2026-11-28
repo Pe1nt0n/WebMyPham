@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
   ChevronLeft,
@@ -8,9 +8,13 @@ import {
   RefreshCw,
   X,
 } from 'lucide-react';
-import { staffApi } from '../../api/clients';
+import { isCanceledRequest, staffApi } from '../../api/clients';
 import { useToast } from '../../contexts/ToastContext';
-import { formatDateTime, getApiErrorMessage } from '../../utils/format';
+import {
+  formatDateTime,
+  getApiErrorMessage,
+  normalizePagination,
+} from '../../utils/format';
 import { useModalDialog } from '../../utils/useModalDialog';
 
 export function StockMovementsModal({ isOpen, onClose, product = null }) {
@@ -19,17 +23,29 @@ export function StockMovementsModal({ isOpen, onClose, product = null }) {
   const [pagination, setPagination] = useState({ page: 1, limit: 20, total: 0, totalPages: 1 });
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(false);
+  const fetchControllerRef = useRef(null);
 
   useModalDialog({ isOpen, onClose });
 
   const fetchMovements = useCallback(
-    async (targetPage = 1) => {
+    async (targetPage = 1, { signal } = {}) => {
+      let activeSignal = signal;
+      if (!activeSignal) {
+        fetchControllerRef.current?.abort();
+        const controller = new AbortController();
+        fetchControllerRef.current = controller;
+        activeSignal = controller.signal;
+      }
+
       setLoading(true);
       try {
         const params = { page: targetPage, limit: 20 };
         if (product?.id) params.product_id = product.id;
 
-        const res = await staffApi.get('/staff/stock-movements', { params });
+        const res = await staffApi.get('/staff/stock-movements', {
+          params,
+          signal: activeSignal,
+        });
         const payload = res.data?.data;
         const rows = Array.isArray(payload)
           ? payload
@@ -41,34 +57,34 @@ export function StockMovementsModal({ isOpen, onClose, product = null }) {
         const meta = res.data?.pagination || payload?.pagination || null;
 
         setMovements(rows);
-        if (meta) {
-          setPagination({
-            page: Number(meta.page || targetPage),
-            limit: Number(meta.limit || 20),
-            total: Number(meta.total || rows.length),
-            totalPages: Math.max(1, Number(meta.totalPages || meta.total_pages || 1)),
-          });
-        } else {
-          setPagination({
+        setPagination(
+          normalizePagination(meta, {
             page: targetPage,
             limit: 20,
-            total: rows.length,
-            totalPages: 1,
-          });
-        }
+            fallbackTotal: rows.length,
+          })
+        );
       } catch (err) {
+        if (isCanceledRequest(err)) return;
         toast.error(getApiErrorMessage(err, 'Không thể tải lịch sử biến động tồn kho.'));
       } finally {
-        setLoading(false);
+        if (!activeSignal?.aborted) {
+          setLoading(false);
+        }
       }
     },
     [product?.id, toast]
   );
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) return undefined;
     setPage(1);
-    fetchMovements(1);
+    const controller = new AbortController();
+    fetchMovements(1, { signal: controller.signal });
+    return () => {
+      controller.abort();
+      fetchControllerRef.current?.abort();
+    };
   }, [isOpen, product?.id, fetchMovements]);
 
   if (!isOpen) return null;

@@ -8,6 +8,7 @@
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
     "db:init": "node scripts/initDb.js",
+    "test:unit": "node --test tests/unit/*.test.js",
     "test:api": "node scripts/verifyBackend.js"
   },
   "dependencies": {

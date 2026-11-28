@@ -6,9 +6,11 @@
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
+const { pool } = require('../config/db');
 const AppError = require('../utils/AppError');
 const asyncHandler = require('../utils/asyncHandler');
 const { sendSuccess } = require('../utils/response');
+const { recordAuditLog } = require('../utils/audit');
 
 const MAX_IMAGE_BYTES = 3 * 1024 * 1024; // 3 MB
 const DATA_URL_REGEX = /^data:(image\/(?:jpeg|jpg|png|webp));base64,([A-Za-z0-9+/=\s]+)$/i;
@@ -111,6 +113,14 @@ const uploadProductImage = asyncHandler(async (req, res) => {
   const targetPath = path.join(UPLOAD_PRODUCTS_DIR, storedFilename);
 
   await fs.promises.writeFile(targetPath, buffer);
+
+  await recordAuditLog(pool, {
+    actorId: req.user?.id || null,
+    action: 'PRODUCT_IMAGE_UPLOAD',
+    targetType: 'PRODUCT',
+    targetId: null,
+    details: `Tải lên ảnh sản phẩm '/uploads/products/${storedFilename}' (${buffer.length} bytes)`,
+  });
 
   return sendSuccess(res, 201, 'Tải hình ảnh sản phẩm thành công', {
     image_url: `/uploads/products/${storedFilename}`,

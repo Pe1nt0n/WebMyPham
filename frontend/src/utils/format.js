@@ -419,6 +419,79 @@ export function sanitizeImageUrl(url) {
   return isSafeImageUrl(trimmed) ? trimmed : '';
 }
 
+export const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/**
+ * Kiểm tra định dạng địa chỉ email hợp lệ.
+ * @param {string | null | undefined} email
+ * @returns {boolean}
+ */
+export function isValidEmail(email) {
+  if (typeof email !== 'string') return false;
+  const trimmed = email.trim();
+  return Boolean(trimmed) && EMAIL_REGEX.test(trimmed);
+}
+
+/**
+ * Thứ tự tiến trình giao nhận chuẩn cho các stepper đơn hàng (Customer & Staff).
+ */
+export const FULFILLMENT_RANK = {
+  PENDING: 1,
+  APPROVED: 2,
+  SHIPPING: 3,
+  DELIVERED: 4,
+};
+
+/**
+ * Lấy thứ hạng tiến trình giao nhận an toàn (mặc định 1 = PENDING).
+ * @param {string | null | undefined} status
+ * @returns {number}
+ */
+export function getFulfillmentRank(status) {
+  return FULFILLMENT_RANK[status] || 1;
+}
+
+/**
+ * Chuẩn hóa metadata phân trang từ các API response khác nhau (totalPages / total_pages).
+ * @param {Record<string, any> | null | undefined} meta
+ * @param {{ page?: number, limit?: number, fallbackTotal?: number }} [defaults]
+ * @returns {{ page: number, limit: number, total: number, totalPages: number, total_pages: number }}
+ */
+export function normalizePagination(
+  meta,
+  { page = 1, limit = 20, fallbackTotal = 0 } = {}
+) {
+  if (!meta || typeof meta !== 'object') {
+    return {
+      page,
+      limit,
+      total: fallbackTotal,
+      totalPages: 1,
+      total_pages: 1,
+    };
+  }
+
+  const resolvedPage = Number(meta.page) || page;
+  const resolvedLimit = Number(meta.limit) || limit;
+  const rawTotal =
+    meta.total !== undefined && meta.total !== null
+      ? Number(meta.total)
+      : fallbackTotal;
+  const resolvedTotal = Number.isFinite(rawTotal) ? rawTotal : fallbackTotal;
+  const resolvedTotalPages = Math.max(
+    1,
+    Number(meta.totalPages ?? meta.total_pages) || 1
+  );
+
+  return {
+    page: resolvedPage,
+    limit: resolvedLimit,
+    total: resolvedTotal,
+    totalPages: resolvedTotalPages,
+    total_pages: resolvedTotalPages,
+  };
+}
+
 /**
  * Kiểm tra số điện thoại hợp lệ: chỉ gồm chữ số, khoảng trắng, dấu chấm, dấu gạch ngang,
  * tùy chọn dấu '+' ở đầu, và phải chứa từ 8 đến 15 chữ số thực tế (từ chối "--------").

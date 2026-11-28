@@ -36,14 +36,26 @@ async function fetchUserAuthRecordById(userId) {
   };
 }
 
+async function isTokenRevoked(jti) {
+  if (!jti || typeof jti !== 'string') {
+    return false;
+  }
+  const [rows] = await pool.query(
+    'SELECT jti FROM revoked_tokens WHERE jti = ? LIMIT 1',
+    [jti]
+  );
+  return rows.length > 0;
+}
+
 /**
  * Middleware 1: Bắt buộc đăng nhập (authenticate)
- * Quy trình kiểm tra 5 bước:
+ * Quy trình kiểm tra 6 bước:
  *   Bước 1: Trích xuất chuỗi Bearer Token từ Header Authorization.
  *   Bước 2: Giải mã và xác thực chữ ký số (ghim thuật toán HS256) và hạn sử dụng của JWT.
- *   Bước 3: Truy vấn trực tiếp vào bảng users & roles trong MySQL để lấy dữ liệu thời gian thực.
- *   Bước 4: Kiểm tra dấu vân tay mật khẩu (pwd_v) — tự động thu hồi tức thời các JWT cũ nếu mật khẩu vừa thay đổi.
- *   Bước 5: Chặn tức thời tài khoản bị khóa (status = 'LOCKED') với mã 403 ACCOUNT_LOCKED.
+ *   Bước 3: Kiểm tra danh sách thu hồi phiên (revoked_tokens theo jti) — trả 401 TOKEN_REVOKED nếu đã đăng xuất.
+ *   Bước 4: Truy vấn trực tiếp vào bảng users & roles trong MySQL để lấy dữ liệu thời gian thực.
+ *   Bước 5: Kiểm tra dấu vân tay mật khẩu (pwd_v) — tự động thu hồi tức thời các JWT cũ nếu mật khẩu vừa thay đổi.
+ *   Bước 6: Chặn tức thời tài khoản bị khóa (status = 'LOCKED') với mã 403 ACCOUNT_LOCKED.
  */
 const authenticate = asyncHandler(async (req, _res, next) => {
   const authHeader = req.headers.authorization;
@@ -75,8 +87,20 @@ const authenticate = asyncHandler(async (req, _res, next) => {
     throw new AppError(401, 'UNAUTHORIZED', 'Dữ liệu định danh trong Token không hợp lệ.');
   }
 
+  const [revoked, authRecord] = await Promise.all([
+    isTokenRevoked(decoded.jti),
+    fetchUserAuthRecordById(Number(decoded.id)),
+  ]);
+
+  if (revoked) {
+    throw new AppError(
+      401,
+      'TOKEN_REVOKED',
+      'Phiên đăng nhập đã được đăng xuất. Vui lòng đăng nhập lại.'
+    );
+  }
+
   // Đối chiếu trực tiếp trạng thái tài khoản và mật khẩu mới nhất trong CSDL
-  const authRecord = await fetchUserAuthRecordById(Number(decoded.id));
   if (!authRecord) {
     throw new AppError(401, 'UNAUTHORIZED', 'Tài khoản người dùng không còn tồn tại trong hệ thống.');
   }
@@ -100,13 +124,17 @@ const authenticate = asyncHandler(async (req, _res, next) => {
   }
 
   req.user = authRecord.safeUser;
+  req.auth = {
+    jti: decoded.jti || null,
+    exp: decoded.exp || null,
+  };
   next();
 });
 
 /**
  * Middleware 2: Xác thực tùy chọn (optionalAuth)
  * Dùng cho các endpoint công khai (VD: GET /api/products?include_hidden=true).
- * Nếu có gửi Bearer Token hợp lệ, chưa đổi mật khẩu và tài khoản đang ACTIVE thì gắn vào req.user;
+ * Nếu có gửi Bearer Token hợp lệ, chưa đăng xuất, chưa đổi mật khẩu và tài khoản đang ACTIVE thì gắn vào req.user;
  * nếu không có token hoặc token lỗi thì bỏ qua nhẹ nhàng, coi như khách vãng lai.
  */
 const optionalAuth = asyncHandler(async (req, _res, next) => {
@@ -124,8 +152,12 @@ const optionalAuth = asyncHandler(async (req, _res, next) => {
 
   try {
     const decoded = jwt.verify(token, JWT_SECRET, { algorithms: [JWT_ALGORITHM] });
-    const authRecord = await fetchUserAuthRecordById(Number(decoded.id));
+    const [revoked, authRecord] = await Promise.all([
+      isTokenRevoked(decoded.jti),
+      fetchUserAuthRecordById(Number(decoded.id)),
+    ]);
     const isValidSession =
+      !revoked &&
       authRecord &&
       authRecord.safeUser.status === 'ACTIVE' &&
       decoded.pwd_v &&

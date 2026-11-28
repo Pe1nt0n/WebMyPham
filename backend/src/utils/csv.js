@@ -2,11 +2,17 @@
  * Tiện ích kết xuất CSV chuẩn RFC 4180 kèm UTF-8 BOM (\uFEFF) để Excel hiển thị chuẩn tiếng Việt.
  */
 
+const MAX_CSV_ROWS = 5000;
+
 function escapeCsvCell(value) {
   if (value === null || value === undefined) {
     return '';
   }
-  const str = String(value);
+  let str = String(value);
+  // Chống CSV Formula Injection (Excel / Google Sheets / LibreOffice)
+  if (/^[=+\-@\t\r]/.test(str)) {
+    str = `'${str}`;
+  }
   if (/[",\r\n]/.test(str)) {
     return `"${str.replace(/"/g, '""')}"`;
   }
@@ -36,6 +42,7 @@ function buildCsv(headers, rows) {
 }
 
 module.exports = {
+  MAX_CSV_ROWS,
   escapeCsvCell,
   formatDateTimeCsv,
   buildCsv,

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
@@ -21,7 +21,7 @@ import {
   UserPlus,
   X,
 } from 'lucide-react';
-import { adminApi, getApiErrorMessage } from '../../api/clients';
+import { adminApi, getApiErrorMessage, isCanceledRequest } from '../../api/clients';
 import { ConfirmModal } from '../../components/common';
 import { RoleChangeModal } from '../../components/admin/RoleChangeModal';
 import { UserFormModal } from '../../components/admin/UserFormModal';
@@ -91,6 +91,7 @@ export function AdminUsersPage() {
   const [actionBusy, setActionBusy] = useState(false);
 
   const [serverOutcomeBanner, setServerOutcomeBanner] = useState(null);
+  const fetchControllerRef = useRef(null);
 
   useEffect(() => {
     const paramRole = searchParams.get('role');
@@ -100,7 +101,15 @@ export function AdminUsersPage() {
   }, [searchParams]);
 
   const fetchAdminData = useCallback(
-    async ({ silent = false } = {}) => {
+    async ({ silent = false, signal } = {}) => {
+      let activeSignal = signal;
+      if (!activeSignal) {
+        fetchControllerRef.current?.abort();
+        const controller = new AbortController();
+        fetchControllerRef.current = controller;
+        activeSignal = controller.signal;
+      }
+
       if (silent) {
         setRefreshing(true);
       } else {
@@ -109,12 +118,13 @@ export function AdminUsersPage() {
 
       try {
         const [rolesRes, usersRes] = await Promise.all([
-          adminApi.get('/admin/roles'),
-          adminApi.get('/admin/users'),
+          adminApi.get('/admin/roles', { signal: activeSignal }),
+          adminApi.get('/admin/users', { signal: activeSignal }),
         ]);
         setRoles(Array.isArray(rolesRes.data?.data) ? rolesRes.data.data : []);
         setUsers(Array.isArray(usersRes.data?.data) ? usersRes.data.data : []);
       } catch (err) {
+        if (isCanceledRequest(err)) return;
         toast.error(
           getApiErrorMessage(
             err,
@@ -122,15 +132,22 @@ export function AdminUsersPage() {
           )
         );
       } finally {
-        setLoading(false);
-        setRefreshing(false);
+        if (!activeSignal?.aborted) {
+          setLoading(false);
+          setRefreshing(false);
+        }
       }
     },
     [toast]
   );
 
   useEffect(() => {
-    fetchAdminData();
+    const controller = new AbortController();
+    fetchAdminData({ signal: controller.signal });
+    return () => {
+      controller.abort();
+      fetchControllerRef.current?.abort();
+    };
   }, [fetchAdminData]);
 
   const filteredUsers = useMemo(() => {

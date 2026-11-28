@@ -12,6 +12,20 @@ let savedBodyOverflow = '';
 let modalIdSeq = 0;
 const openModalStack = [];
 
+const FOCUSABLE_SELECTOR =
+  'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+function getFocusableElements(container) {
+  if (!container) return [];
+  return Array.from(container.querySelectorAll(FOCUSABLE_SELECTOR)).filter(
+    (el) =>
+      el instanceof HTMLElement &&
+      !el.hasAttribute('disabled') &&
+      el.getAttribute('aria-hidden') !== 'true' &&
+      el.getClientRects().length > 0
+  );
+}
+
 export function useModalDialog({ isOpen, onClose, disabled = false }) {
   const onCloseRef = useRef(onClose);
   const disabledRef = useRef(disabled);
@@ -49,10 +63,8 @@ export function useModalDialog({ isOpen, onClose, disabled = false }) {
       if (!topDialog) return;
       if (topDialog.contains(document.activeElement)) return;
 
-      const focusable = topDialog.querySelector(
-        'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
-      );
-      if (focusable instanceof HTMLElement) {
+      const focusable = getFocusableElements(topDialog)[0];
+      if (focusable) {
         focusable.focus();
       } else if (topDialog instanceof HTMLElement) {
         if (!topDialog.hasAttribute('tabindex')) {
@@ -63,14 +75,50 @@ export function useModalDialog({ isOpen, onClose, disabled = false }) {
     });
 
     const handleKeyDown = (event) => {
-      if (event.key !== 'Escape') return;
       const topModalId = openModalStack[openModalStack.length - 1];
       if (topModalId !== instanceId) return;
-      if (disabledRef.current) return;
 
-      event.stopPropagation();
-      if (typeof onCloseRef.current === 'function') {
-        onCloseRef.current();
+      if (event.key === 'Escape') {
+        if (disabledRef.current) return;
+        event.stopPropagation();
+        if (typeof onCloseRef.current === 'function') {
+          onCloseRef.current();
+        }
+        return;
+      }
+
+      if (event.key === 'Tab') {
+        const dialogs = document.querySelectorAll('[role="dialog"][aria-modal="true"]');
+        const topDialog = dialogs[dialogs.length - 1];
+        if (!(topDialog instanceof HTMLElement)) return;
+
+        const focusableEls = getFocusableElements(topDialog);
+        if (focusableEls.length === 0) {
+          event.preventDefault();
+          if (!topDialog.hasAttribute('tabindex')) {
+            topDialog.setAttribute('tabindex', '-1');
+          }
+          topDialog.focus();
+          return;
+        }
+
+        const firstEl = focusableEls[0];
+        const lastEl = focusableEls[focusableEls.length - 1];
+        const activeEl = document.activeElement;
+
+        if (event.shiftKey) {
+          if (
+            !topDialog.contains(activeEl) ||
+            activeEl === firstEl ||
+            activeEl === topDialog
+          ) {
+            event.preventDefault();
+            lastEl.focus();
+          }
+        } else if (!topDialog.contains(activeEl) || activeEl === lastEl) {
+          event.preventDefault();
+          firstEl.focus();
+        }
       }
     };
 

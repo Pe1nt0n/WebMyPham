@@ -36,6 +36,7 @@ import {
 } from '../../components/staff/staffHelpers';
 import { VnDateInput } from '../../components/staff/VnDateInput';
 import { useToast } from '../../contexts/ToastContext';
+import { downloadCsvFromApi } from '../../utils/downloadCsv';
 import {
   formatCurrency,
   getApiErrorMessage,
@@ -107,20 +108,19 @@ export function StaffDashboardPage() {
       const params = {};
       if (appliedRange.fromISO) params.from = appliedRange.fromISO;
       if (appliedRange.toISO) params.to = appliedRange.toISO;
-      const res = await staffApi.get('/staff/reports/export-csv', {
+      const { truncated, limit } = await downloadCsvFromApi(staffApi, '/staff/reports/export-csv', {
         params,
-        responseType: 'blob',
+        filename: `lumiere-bao-cao-doanh-thu-${new Date().toISOString().slice(0, 10)}.csv`,
       });
-      const blob = new Blob([res.data], { type: 'text/csv;charset=utf-8;' });
-      const url = window.URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `lumiere-bao-cao-doanh-thu-${new Date().toISOString().slice(0, 10)}.csv`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      window.URL.revokeObjectURL(url);
-      toast.success('Đã xuất file báo cáo doanh thu (.csv) thành công.');
+      if (truncated) {
+        const rowCap = (limit || 5000).toLocaleString('vi-VN');
+        toast.warning(
+          `Đã xuất file báo cáo doanh thu (.csv), nhưng dữ liệu đã đạt giới hạn tối đa ${rowCap} dòng. Vui lòng thu hẹp khoảng thời gian lọc để xuất đầy đủ.`,
+          { title: 'Dữ liệu xuất CSV bị giới hạn', duration: 6000 }
+        );
+      } else {
+        toast.success('Đã xuất file báo cáo doanh thu (.csv) thành công.');
+      }
     } catch (err) {
       toast.error(getApiErrorMessage(err, 'Không thể xuất file CSV báo cáo doanh thu.'));
     } finally {
@@ -403,7 +403,7 @@ export function StaffDashboardPage() {
                 setFromVN(val);
                 setActivePreset('custom');
               }}
-              placeholder="01/01/2026"
+              placeholder={`01/01/${CURRENT_YEAR}`}
             />
 
             <VnDateInput
@@ -414,7 +414,7 @@ export function StaffDashboardPage() {
                 setToVN(val);
                 setActivePreset('custom');
               }}
-              placeholder="31/12/2026"
+              placeholder={`31/12/${CURRENT_YEAR}`}
             />
 
             <button
@@ -642,7 +642,7 @@ export function StaffDashboardPage() {
               Chưa phát sinh đơn hàng hoàn tất trong khoảng thời gian đã chọn
             </p>
             <p className="mt-1 text-xs text-slate-500">
-              Vui lòng chọn kỳ &ldquo;Năm 2026&rdquo; hoặc &ldquo;Toàn thời
+              Vui lòng chọn kỳ &ldquo;Năm {CURRENT_YEAR}&rdquo; hoặc &ldquo;Toàn thời
               gian&rdquo; để xem dữ liệu doanh thu tổng hợp.
             </p>
           </div>

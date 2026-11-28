@@ -2,7 +2,7 @@
 -- ĐỒ ÁN MÔN HỌC: PHÂN TÍCH VÀ THIẾT KẾ HỆ THỐNG THÔNG TIN
 -- ĐỀ TÀI: WEBSITE BÁN MỸ PHẨM TRỰC TUYẾN & HỆ THỐNG QUẢN LÝ BÁN HÀNG (LUMIÈRE COSMETICS)
 -- HỆ QUẢN TRỊ CSDL: MySQL 8.0+ (Engine: InnoDB | Charset: utf8mb4_unicode_ci)
--- MÔ TẢ: Kịch bản khởi tạo cấu trúc 15 bảng chuẩn hóa 3NF, ràng buộc toàn vẹn, chỉ mục
+-- MÔ TẢ: Kịch bản khởi tạo cấu trúc 16 bảng chuẩn hóa 3NF, ràng buộc toàn vẹn, chỉ mục
 --        và dữ liệu mẫu thực tế phục vụ chạy thử nghiệm & báo cáo đồ án.
 -- LƯU Ý TÀI KHOẢN MẪU: Tất cả 7 tài khoản đều có mật khẩu là '123456' (Bcrypt 10 rounds)
 -- =====================================================================================
@@ -27,6 +27,7 @@ DROP TABLE IF EXISTS cart_items;
 DROP TABLE IF EXISTS wishlists;
 DROP TABLE IF EXISTS product_reviews;
 DROP TABLE IF EXISTS vouchers;
+DROP TABLE IF EXISTS revoked_tokens;
 DROP TABLE IF EXISTS password_reset_tokens;
 DROP TABLE IF EXISTS invoices;
 DROP TABLE IF EXISTS order_details;
@@ -40,7 +41,7 @@ DROP TABLE IF EXISTS roles;
 SET FOREIGN_KEY_CHECKS = 1;
 
 -- =====================================================================================
--- 2. KHỞI TẠO CẤU TRÚC 15 BẢNG CƠ SỞ DỮ LIỆU CHUẨN HÓA
+-- 2. KHỞI TẠO CẤU TRÚC 16 BẢNG CƠ SỞ DỮ LIỆU CHUẨN HÓA
 -- =====================================================================================
 
 -- 2.1. Bảng vai trò phân quyền (roles)
@@ -169,7 +170,9 @@ CREATE TABLE orders (
     INDEX idx_orders_cancelled_by (cancelled_by),
     INDEX idx_orders_status (status),
     INDEX idx_orders_payment_status (payment_status),
-    INDEX idx_orders_order_date (order_date)
+    INDEX idx_orders_order_date (order_date),
+    INDEX idx_orders_status_order_date (status, order_date),
+    INDEX idx_orders_customer_order_date (customer_id, order_date)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- 2.7. Bảng chi tiết đơn hàng (order_details)
@@ -229,11 +232,24 @@ CREATE TABLE password_reset_tokens (
     token_hash CHAR(64) NOT NULL,
     expires_at DATETIME NOT NULL,
     used_at DATETIME NULL,
+    attempt_count TINYINT UNSIGNED NOT NULL DEFAULT 0,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     INDEX idx_prt_user_expires (user_id, expires_at),
     CONSTRAINT fk_prt_user
         FOREIGN KEY (user_id) REFERENCES users(id)
         ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 2.9b. Bảng danh sách JWT đã thu hồi khi đăng xuất (revoked_tokens)
+CREATE TABLE revoked_tokens (
+    jti CHAR(36) PRIMARY KEY,
+    user_id INT NOT NULL,
+    expires_at DATETIME NOT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT fk_revoked_tokens_user
+        FOREIGN KEY (user_id) REFERENCES users(id)
+        ON DELETE CASCADE,
+    INDEX idx_revoked_expires (expires_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- 2.10. Bảng đánh giá sản phẩm (product_reviews)
@@ -259,7 +275,8 @@ CREATE TABLE product_reviews (
     CONSTRAINT fk_reviews_order
         FOREIGN KEY (order_id) REFERENCES orders(id)
         ON DELETE SET NULL,
-    INDEX idx_reviews_product_created (product_id, created_at)
+    INDEX idx_reviews_product_created (product_id, created_at),
+    INDEX idx_reviews_product_updated (product_id, updated_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- 2.11. Bảng mã giảm giá / khuyến mãi (vouchers)
@@ -273,6 +290,7 @@ CREATE TABLE vouchers (
     max_discount_amount DECIMAL(12,2) NULL,
     usage_limit INT UNSIGNED NULL,
     used_count INT UNSIGNED NOT NULL DEFAULT 0,
+    per_user_limit INT UNSIGNED NULL,
     starts_at DATETIME NULL,
     expires_at DATETIME NULL,
     status ENUM('ACTIVE', 'INACTIVE') NOT NULL DEFAULT 'ACTIVE',
@@ -280,8 +298,12 @@ CREATE TABLE vouchers (
     updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     CONSTRAINT chk_vouchers_discount_value
         CHECK (discount_value > 0),
+    CONSTRAINT chk_vouchers_percent_max
+        CHECK (discount_type = 'FIXED' OR discount_value <= 100),
     CONSTRAINT chk_vouchers_min_order_amount
         CHECK (min_order_amount >= 0),
+    CONSTRAINT chk_vouchers_max_discount_amount
+        CHECK (max_discount_amount IS NULL OR max_discount_amount > 0),
     INDEX idx_vouchers_status_dates (status, starts_at, expires_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
@@ -296,7 +318,8 @@ CREATE TABLE wishlists (
         ON DELETE CASCADE,
     CONSTRAINT fk_wishlists_product
         FOREIGN KEY (product_id) REFERENCES products(id)
-        ON DELETE CASCADE
+        ON DELETE CASCADE,
+    INDEX idx_wishlists_user_created (user_id, created_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- 2.13. Bảng giỏ hàng lưu trữ phía máy chủ (cart_items)
@@ -336,7 +359,8 @@ CREATE TABLE stock_movements (
     CONSTRAINT fk_stock_movements_order
         FOREIGN KEY (order_id) REFERENCES orders(id)
         ON DELETE SET NULL,
-    INDEX idx_stock_movements_product_created (product_id, created_at)
+    INDEX idx_stock_movements_product_created (product_id, created_at),
+    INDEX idx_stock_movements_created (created_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- 2.15. Bảng nhật ký kiểm toán hệ thống (audit_logs)
@@ -352,7 +376,8 @@ CREATE TABLE audit_logs (
         FOREIGN KEY (actor_id) REFERENCES users(id)
         ON DELETE SET NULL,
     INDEX idx_audit_logs_created (created_at),
-    INDEX idx_audit_logs_target_action (target_type, action)
+    INDEX idx_audit_logs_target_action (target_type, action),
+    INDEX idx_audit_logs_action_created (action, created_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- =====================================================================================
@@ -473,10 +498,10 @@ INSERT INTO invoices (id, invoice_code, order_id, issued_by, issued_date, total_
 (4, 'HD-20261108-0005', 5, 2, '2026-11-08 11:15:00', 1780000.00, 'Xuất hóa đơn bán lẻ đơn hàng #5');
 
 -- 3.9. Dữ liệu bảng vouchers (3 mã giảm giá khuyến mãi)
-INSERT INTO vouchers (id, code, description, discount_type, discount_value, min_order_amount, max_discount_amount, usage_limit, used_count, starts_at, expires_at, status) VALUES
-(1, 'LUMIERE10', 'Giảm 10% tối đa 150.000₫ cho đơn từ 300.000₫', 'PERCENT', 10.00, 300000.00, 150000.00, 500, 0, NULL, NULL, 'ACTIVE'),
-(2, 'GIAM50K', 'Giảm trực tiếp 50.000₫ cho đơn hàng từ 400.000₫', 'FIXED', 50000.00, 400000.00, NULL, 300, 0, NULL, NULL, 'ACTIVE'),
-(3, 'WELCOME20', 'Ưu đãi thành viên mới: Giảm 20% tối đa 200.000₫ cho đơn từ 500.000₫', 'PERCENT', 20.00, 500000.00, 200000.00, 200, 0, NULL, NULL, 'ACTIVE');
+INSERT INTO vouchers (id, code, description, discount_type, discount_value, min_order_amount, max_discount_amount, usage_limit, used_count, per_user_limit, starts_at, expires_at, status) VALUES
+(1, 'LUMIERE10', 'Giảm 10% tối đa 150.000₫ cho đơn từ 300.000₫', 'PERCENT', 10.00, 300000.00, 150000.00, 500, 0, NULL, NULL, NULL, 'ACTIVE'),
+(2, 'GIAM50K', 'Giảm trực tiếp 50.000₫ cho đơn hàng từ 400.000₫', 'FIXED', 50000.00, 400000.00, NULL, 300, 0, NULL, NULL, NULL, 'ACTIVE'),
+(3, 'WELCOME20', 'Ưu đãi thành viên mới: Giảm 20% tối đa 200.000₫ cho đơn từ 500.000₫', 'PERCENT', 20.00, 500000.00, 200000.00, 200, 0, 1, NULL, NULL, 'ACTIVE');
 
 -- 3.10. Dữ liệu bảng product_reviews (5 đánh giá đã xác thực mua hàng từ đơn DELIVERED #1 & #2)
 INSERT INTO product_reviews (id, product_id, user_id, order_id, rating, comment, created_at, updated_at) VALUES

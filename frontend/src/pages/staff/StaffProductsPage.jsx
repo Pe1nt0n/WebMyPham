@@ -107,27 +107,50 @@ export function StaffProductsPage() {
     setStockLedgerOpen(true);
   };
 
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      setDebouncedSearch(searchInput.trim());
-    }, 280);
-    return () => clearTimeout(timer);
-  }, [searchInput]);
+  const syncQueryParams = useCallback(
+    ({ stock = stockFilter, search = searchInput, sort = sortBy } = {}) => {
+      const next = new URLSearchParams(searchParams);
+      if (stock) next.set('stock_filter', stock);
+      else next.delete('stock_filter');
+
+      const trimmedSearch = String(search || '').trim();
+      if (trimmedSearch) next.set('search', trimmedSearch);
+      else next.delete('search');
+
+      if (sort) next.set('sort', sort);
+      else next.delete('sort');
+
+      if (next.toString() !== searchParams.toString()) {
+        setSearchParams(next, { replace: true });
+      }
+    },
+    [searchParams, setSearchParams, stockFilter, searchInput, sortBy]
+  );
 
   useEffect(() => {
-    let active = true;
-    Promise.all([publicApi.get('/categories'), publicApi.get('/brands')])
+    const timer = setTimeout(() => {
+      const trimmed = searchInput.trim();
+      setDebouncedSearch(trimmed);
+      syncQueryParams({ search: trimmed });
+    }, 280);
+    return () => clearTimeout(timer);
+  }, [searchInput, syncQueryParams]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    Promise.all([
+      publicApi.get('/categories', { signal: controller.signal }),
+      publicApi.get('/brands', { signal: controller.signal }),
+    ])
       .then(([catRes, brandRes]) => {
-        if (!active) return;
         setCategories(catRes.data?.data || []);
         setBrands(brandRes.data?.data || []);
       })
-      .catch(() => {
+      .catch((err) => {
+        if (isCanceledRequest(err)) return;
         // Bỏ qua lỗi phụ
       });
-    return () => {
-      active = false;
-    };
+    return () => controller.abort();
   }, []);
 
   const fetchProducts = useCallback(
@@ -173,19 +196,12 @@ export function StaffProductsPage() {
 
   const handleSelectStockFilter = (val) => {
     setStockFilter(val);
-    const next = new URLSearchParams(searchParams);
-    if (val) next.set('stock_filter', val);
-    else next.delete('stock_filter');
+    syncQueryParams({ stock: val, search: searchInput.trim(), sort: sortBy });
+  };
 
-    // Đồng bộ trạng thái tìm kiếm & sắp xếp hiện tại để useEffect([searchParams]) không ghi đè chỉnh sửa của nhân viên
-    const trimmedSearch = searchInput.trim();
-    if (trimmedSearch) next.set('search', trimmedSearch);
-    else next.delete('search');
-
-    if (sortBy) next.set('sort', sortBy);
-    else next.delete('sort');
-
-    setSearchParams(next, { replace: true });
+  const handleSortChange = (val) => {
+    setSortBy(val);
+    syncQueryParams({ stock: stockFilter, search: searchInput.trim(), sort: val });
   };
 
   const handleResetFilters = () => {
@@ -474,7 +490,7 @@ export function StaffProductsPage() {
             <select
               aria-label="Sắp xếp danh sách sản phẩm"
               value={sortBy}
-              onChange={(e) => setSortBy(e.target.value)}
+              onChange={(e) => handleSortChange(e.target.value)}
               className="w-full rounded-xl border border-slate-200/90 bg-white px-2.5 py-2 text-xs font-semibold text-slate-700 focus:border-emerald-600 focus:outline-none"
             >
               <option value="">Mới cập nhật</option>

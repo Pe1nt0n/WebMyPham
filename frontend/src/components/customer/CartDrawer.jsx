@@ -1,31 +1,24 @@
 import { useEffect } from 'react';
 import {
+  AlertTriangle,
   ArrowRight,
-  CheckCircle2,
   Gift,
   Minus,
   Plus,
   RefreshCw,
   ShieldCheck,
   ShoppingBag,
-  Sparkles,
   Trash2,
-  Truck,
   X,
 } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ProductImage } from '../common/ProductImage';
+import { FreeshipProgressBar } from './FreeshipProgressBar';
 import { useCart } from '../../contexts/CartContext';
-import {
-  calculateShippingFee,
-  formatCurrency,
-  FREE_SHIPPING_THRESHOLD,
-  STANDARD_SHIPPING_FEE,
-} from '../../utils/format';
+import { calculateShippingFee, formatCurrency } from '../../utils/format';
 import { useModalDialog } from '../../utils/useModalDialog';
 
 export const OPEN_CART_DRAWER_EVENT = 'lumiere:open-cart-drawer';
-export const FREESHIP_THRESHOLD = FREE_SHIPPING_THRESHOLD;
 
 /**
  * Tiện ích phát sự kiện mở Mini-Cart trượt ngang từ bất kỳ thẻ sản phẩm hay modal nào.
@@ -66,16 +59,12 @@ export function CartDrawer({ isOpen, onClose }) {
 
   if (!isOpen) return null;
 
-  const remainingForFreeship = Math.max(0, FREE_SHIPPING_THRESHOLD - totalAmount);
-  const progressPercent =
-    totalAmount <= 0
-      ? 0
-      : Math.min(100, Math.round((totalAmount / FREE_SHIPPING_THRESHOLD) * 100));
-  const unlockedFreeship = totalAmount >= FREE_SHIPPING_THRESHOLD;
+  const hasOutOfStockItems = items.some((item) => item.isOutOfStock);
   const shippingFee = calculateShippingFee(totalAmount);
   const estimatedTotal = totalAmount + shippingFee;
 
   const handleCheckout = () => {
+    if (hasOutOfStockItems) return;
     onClose();
     navigate('/checkout');
   };
@@ -134,38 +123,7 @@ export function CartDrawer({ isOpen, onClose }) {
         </div>
 
         {/* Thanh tiến trình Freeship */}
-        <div className="border-b border-stone-200/70 bg-[#FAF8F5] px-5 py-3.5">
-          {unlockedFreeship ? (
-            <div className="flex items-center gap-2 text-xs font-medium text-emerald-800">
-              <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
-              <span>
-                <strong className="font-semibold">Đơn hàng đã đạt miễn phí vận chuyển!</strong>
-              </span>
-            </div>
-          ) : (
-            <div className="flex items-center gap-2 text-xs text-stone-700">
-              <Truck className="h-4 w-4 shrink-0 text-lumiere-700" />
-              <span>
-                Mua thêm{' '}
-                <strong className="font-bold text-lumiere-700">
-                  {formatCurrency(remainingForFreeship)}
-                </strong>{' '}
-                để được <strong className="font-semibold text-stone-900">miễn phí vận chuyển {formatCurrency(STANDARD_SHIPPING_FEE)}</strong>
-              </span>
-            </div>
-          )}
-
-          <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-stone-200/90">
-            <div
-              className={`h-full rounded-full transition-all duration-500 ${
-                unlockedFreeship
-                  ? 'bg-emerald-600'
-                  : 'bg-gradient-to-r from-stone-900 via-lumiere-700 to-champagne-600'
-              }`}
-              style={{ width: `${progressPercent}%` }}
-            />
-          </div>
-        </div>
+        <FreeshipProgressBar subtotal={totalAmount} variant="drawer" />
 
         {/* Danh sách sản phẩm trong giỏ */}
         {items.length === 0 ? (
@@ -211,15 +169,21 @@ export function CartDrawer({ isOpen, onClose }) {
           <div className="flex-1 overflow-y-auto divide-y divide-stone-100 px-5">
             {items.map((item) => {
               const maxStock = Math.max(0, Number(item.stock_quantity ?? 0));
-              const reachedMax = item.quantity >= maxStock;
+              const isItemUnavailable = Boolean(item.isOutOfStock) || maxStock <= 0;
+              const reachedMax = !isItemUnavailable && item.quantity >= maxStock;
               const variantText = [item.skin_type, item.volume].filter(Boolean).join(' • ');
 
               return (
-                <div key={item.id} className="flex gap-3.5 py-4">
+                <div
+                  key={item.id}
+                  className={`flex gap-3.5 py-4 ${isItemUnavailable ? 'bg-rose-50/40 -mx-5 px-5' : ''}`}
+                >
                   <Link
                     to={`/products/${item.id}`}
                     onClick={onClose}
-                    className="relative h-24 w-20 shrink-0 overflow-hidden rounded-xl border border-stone-200/70 bg-[#FAF8F5]"
+                    className={`relative h-24 w-20 shrink-0 overflow-hidden rounded-xl border border-stone-200/70 bg-[#FAF8F5] ${
+                      isItemUnavailable ? 'opacity-65 grayscale-[30%]' : ''
+                    }`}
                   >
                     <ProductImage
                       src={item.image_url}
@@ -256,6 +220,17 @@ export function CartDrawer({ isOpen, onClose }) {
                       {variantText && (
                         <p className="mt-0.5 text-[11px] text-stone-500 truncate">{variantText}</p>
                       )}
+
+                      {isItemUnavailable && (
+                        <span className="mt-1 inline-flex items-center gap-1 rounded-full border border-rose-200 bg-rose-50 px-2 py-0.5 text-[10px] font-bold text-rose-700">
+                          <AlertTriangle className="h-3 w-3 shrink-0" />
+                          <span>
+                            {item.status && item.status !== 'ACTIVE'
+                              ? 'Ngừng kinh doanh'
+                              : 'Hết hàng — Vui lòng xóa'}
+                          </span>
+                        </span>
+                      )}
                     </div>
 
                     <div className="mt-2.5 flex items-center justify-between gap-2">
@@ -264,7 +239,7 @@ export function CartDrawer({ isOpen, onClose }) {
                         <button
                           type="button"
                           onClick={() => updateQuantity(item.id, item.quantity - 1)}
-                          disabled={item.quantity <= 1}
+                          disabled={isItemUnavailable || item.quantity <= 1}
                           aria-label="Giảm số lượng"
                           className="flex h-7 w-7 items-center justify-center text-stone-600 transition-colors hover:bg-stone-100 disabled:cursor-not-allowed disabled:opacity-35"
                         >
@@ -276,12 +251,14 @@ export function CartDrawer({ isOpen, onClose }) {
                         <button
                           type="button"
                           onClick={() => updateQuantity(item.id, item.quantity + 1)}
-                          disabled={reachedMax}
+                          disabled={isItemUnavailable || reachedMax}
                           aria-label="Tăng số lượng"
                           title={
-                            reachedMax
-                              ? `Kho hiện còn tối đa ${maxStock} sản phẩm`
-                              : 'Tăng số lượng'
+                            isItemUnavailable
+                              ? 'Sản phẩm đã hết hàng'
+                              : reachedMax
+                                ? `Kho hiện còn tối đa ${maxStock} sản phẩm`
+                                : 'Tăng số lượng'
                           }
                           className="flex h-7 w-7 items-center justify-center text-stone-600 transition-colors hover:bg-stone-100 disabled:cursor-not-allowed disabled:opacity-35"
                         >
@@ -293,7 +270,7 @@ export function CartDrawer({ isOpen, onClose }) {
                         <p className="text-sm font-bold text-stone-950">
                           {formatCurrency(item.price * item.quantity)}
                         </p>
-                        {reachedMax && (
+                        {!isItemUnavailable && reachedMax && (
                           <p className="text-[10px] font-medium text-amber-700">
                             Tối đa kho ({maxStock})
                           </p>
@@ -353,11 +330,24 @@ export function CartDrawer({ isOpen, onClose }) {
               </div>
             </div>
 
+            {hasOutOfStockItems && (
+              <div
+                role="alert"
+                className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-[11px] font-medium text-rose-800"
+              >
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-rose-600 mt-0.5" />
+                <span>
+                  Vui lòng xóa sản phẩm đã hết hàng hoặc ngừng kinh doanh trước khi thanh toán.
+                </span>
+              </div>
+            )}
+
             <div className="grid grid-cols-1 gap-2">
               <button
                 type="button"
+                disabled={syncing || hasOutOfStockItems}
                 onClick={handleCheckout}
-                className="flex w-full items-center justify-center gap-2 rounded-xl bg-stone-950 px-4 py-3 text-xs sm:text-sm font-semibold uppercase tracking-wider text-white shadow-sm transition-colors hover:bg-lumiere-800"
+                className="flex w-full items-center justify-center gap-2 rounded-xl bg-stone-950 px-4 py-3 text-xs sm:text-sm font-semibold uppercase tracking-wider text-white shadow-sm transition-colors hover:bg-lumiere-800 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <span>Thanh toán ngay</span>
                 <ArrowRight className="h-4 w-4" />

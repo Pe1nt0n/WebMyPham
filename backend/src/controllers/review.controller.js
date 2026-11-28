@@ -9,52 +9,49 @@ const { sendSuccess } = require('../utils/response');
 const {
   parseStrictPositiveId,
   parseBoundedInt,
+  parsePaginationParams,
+  buildPaginationMeta,
   readOptionalString,
 } = require('../utils/validators');
 
-async function fetchProductReviewData(productId, queryExecutor = pool) {
-  const [rows] = await queryExecutor.query(
-    `SELECT pr.id, pr.product_id, pr.user_id, u.full_name AS user_name,
-            pr.order_id, pr.rating, pr.comment, pr.created_at, pr.updated_at
-     FROM product_reviews pr
-     INNER JOIN users u ON u.id = pr.user_id
-     WHERE pr.product_id = ?
-     ORDER BY pr.updated_at DESC, pr.id DESC`,
+async function fetchProductReviewSummary(productId, queryExecutor = pool) {
+  const [[aggRow]] = await queryExecutor.query(
+    `SELECT COUNT(*) AS review_count,
+            COALESCE(ROUND(AVG(rating), 1), 0) AS avg_rating,
+            COALESCE(SUM(rating = 5), 0) AS r5,
+            COALESCE(SUM(rating = 4), 0) AS r4,
+            COALESCE(SUM(rating = 3), 0) AS r3,
+            COALESCE(SUM(rating = 2), 0) AS r2,
+            COALESCE(SUM(rating = 1), 0) AS r1
+     FROM product_reviews
+     WHERE product_id = ?`,
     [productId]
   );
 
-  const breakdown = { 5: 0, 4: 0, 3: 0, 2: 0, 1: 0 };
-  let sum = 0;
-
-  const reviews = rows.map((row) => {
-    const rating = Number(row.rating);
-    if (breakdown[rating] !== undefined) {
-      breakdown[rating] += 1;
-    }
-    sum += rating;
-    return {
-      id: row.id,
-      product_id: row.product_id,
-      user_id: row.user_id,
-      user_name: row.user_name,
-      rating,
-      comment: row.comment,
-      created_at: row.created_at,
-      updated_at: row.updated_at,
-      verified_purchase: true,
-    };
-  });
-
-  const reviewCount = reviews.length;
-  const avgRating = reviewCount > 0 ? Math.round((sum / reviewCount) * 10) / 10 : 0;
-
   return {
-    reviews,
-    summary: {
-      avg_rating: avgRating,
-      review_count: reviewCount,
-      breakdown,
+    avg_rating: Number(aggRow.avg_rating || 0),
+    review_count: Number(aggRow.review_count || 0),
+    breakdown: {
+      5: Number(aggRow.r5 || 0),
+      4: Number(aggRow.r4 || 0),
+      3: Number(aggRow.r3 || 0),
+      2: Number(aggRow.r2 || 0),
+      1: Number(aggRow.r1 || 0),
     },
+  };
+}
+
+function mapReviewRow(row) {
+  return {
+    id: row.id,
+    product_id: row.product_id,
+    user_id: row.user_id,
+    user_name: row.user_name,
+    rating: Number(row.rating),
+    comment: row.comment,
+    created_at: row.created_at,
+    updated_at: row.updated_at,
+    verified_purchase: true,
   };
 }
 
@@ -67,13 +64,46 @@ const getProductReviews = asyncHandler(async (req, res) => {
     'Không tìm thấy sản phẩm theo mã yêu cầu.'
   );
 
-  const [[product]] = await pool.query('SELECT id FROM products WHERE id = ? LIMIT 1', [productId]);
+  const [[product]] = await pool.query(
+    "SELECT id FROM products WHERE id = ? AND status = 'ACTIVE' LIMIT 1",
+    [productId]
+  );
   if (!product) {
     throw new AppError(404, 'NOT_FOUND', 'Không tìm thấy sản phẩm mỹ phẩm này.');
   }
 
-  const data = await fetchProductReviewData(productId);
-  return sendSuccess(res, 200, 'Lấy danh sách đánh giá sản phẩm thành công', data);
+  const pagination = parsePaginationParams(req.query);
+  const limitSql = pagination.isPaginated ? 'LIMIT ? OFFSET ?' : '';
+  const queryParams = pagination.isPaginated
+    ? [productId, pagination.limit, pagination.offset]
+    : [productId];
+
+  const [summary, [rows]] = await Promise.all([
+    fetchProductReviewSummary(productId),
+    pool.query(
+      `SELECT pr.id, pr.product_id, pr.user_id, u.full_name AS user_name,
+              pr.order_id, pr.rating, pr.comment, pr.created_at, pr.updated_at
+       FROM product_reviews pr
+       INNER JOIN users u ON u.id = pr.user_id
+       WHERE pr.product_id = ?
+       ORDER BY pr.updated_at DESC, pr.id DESC
+       ${limitSql}`,
+      queryParams
+    ),
+  ]);
+
+  return sendSuccess(
+    res,
+    200,
+    'Lấy danh sách đánh giá sản phẩm thành công',
+    {
+      reviews: rows.map(mapReviewRow),
+      summary,
+    },
+    {
+      pagination: buildPaginationMeta(summary.review_count, pagination),
+    }
+  );
 });
 
 /**
@@ -97,7 +127,10 @@ const upsertProductReview = asyncHandler(async (req, res) => {
     throw new AppError(400, 'VALIDATION_ERROR', errors[0], errors);
   }
 
-  const [[product]] = await pool.query('SELECT id FROM products WHERE id = ? LIMIT 1', [productId]);
+  const [[product]] = await pool.query(
+    "SELECT id FROM products WHERE id = ? AND status = 'ACTIVE' LIMIT 1",
+    [productId]
+  );
   if (!product) {
     throw new AppError(404, 'NOT_FOUND', 'Không tìm thấy sản phẩm mỹ phẩm này.');
   }
@@ -140,8 +173,19 @@ const upsertProductReview = asyncHandler(async (req, res) => {
     [productId, req.user.id, verifiedOrderId, rating, comment]
   );
 
-  const { reviews, summary } = await fetchProductReviewData(productId);
-  const myReview = reviews.find((r) => r.user_id === req.user.id) || null;
+  const [summary, [myRows]] = await Promise.all([
+    fetchProductReviewSummary(productId),
+    pool.query(
+      `SELECT pr.id, pr.product_id, pr.user_id, u.full_name AS user_name,
+              pr.order_id, pr.rating, pr.comment, pr.created_at, pr.updated_at
+       FROM product_reviews pr
+       INNER JOIN users u ON u.id = pr.user_id
+       WHERE pr.product_id = ? AND pr.user_id = ?
+       LIMIT 1`,
+      [productId, req.user.id]
+    ),
+  ]);
+  const myReview = myRows[0] ? mapReviewRow(myRows[0]) : null;
 
   return sendSuccess(
     res,

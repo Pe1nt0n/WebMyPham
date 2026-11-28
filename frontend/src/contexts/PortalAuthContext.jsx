@@ -248,10 +248,23 @@ export function PortalAuthProvider({ children }) {
   );
 
   /**
-   * Đăng xuất riêng 1 cổng
+   * Đăng xuất riêng 1 cổng (thu hồi jti phía backend best-effort trước khi xóa phiên cục bộ)
    */
   const logoutPortal = useCallback(
-    (portal) => {
+    async (portal) => {
+      const stored = readPortalSession(portal);
+      const client = PORTAL_CLIENTS[portal];
+      if (stored.token && client) {
+        try {
+          await client.post('/auth/logout', {}, {
+            headers: { Authorization: `Bearer ${stored.token}` },
+            timeout: 3000,
+            _silentAuthCheck: true,
+          });
+        } catch {
+          // Bỏ qua lỗi mạng/token đã hết hạn khi đăng xuất cục bộ
+        }
+      }
       clearPortalSession(portal);
       setPortalState(portal, { token: null, user: null, loading: false });
     },

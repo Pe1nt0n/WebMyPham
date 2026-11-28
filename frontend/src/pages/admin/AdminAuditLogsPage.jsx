@@ -11,26 +11,54 @@ import {
 } from 'lucide-react';
 import { adminApi, isCanceledRequest } from '../../api/clients';
 import { useToast } from '../../contexts/ToastContext';
-import { formatDateTime, getApiErrorMessage } from '../../utils/format';
+import {
+  formatDateTime,
+  getApiErrorMessage,
+  normalizePagination,
+} from '../../utils/format';
 
 const TARGET_TYPE_OPTIONS = [
   { value: '', label: 'Tất cả đối tượng' },
   { value: 'USER', label: 'Tài khoản (USER)' },
   { value: 'ORDER', label: 'Đơn hàng (ORDER)' },
   { value: 'PRODUCT', label: 'Sản phẩm (PRODUCT)' },
+  { value: 'CATEGORY', label: 'Danh mục (CATEGORY)' },
+  { value: 'BRAND', label: 'Thương hiệu (BRAND)' },
   { value: 'VOUCHER', label: 'Mã giảm giá (VOUCHER)' },
+  { value: 'AUTH', label: 'Xác thực & Mật khẩu (AUTH)' },
 ];
+
+const ACTION_LABELS = {
+  USER_CREATE: 'Tạo tài khoản',
+  USER_UPDATE: 'Cập nhật tài khoản',
+  USER_ROLE_CHANGE: 'Thay đổi vai trò',
+  USER_STATUS_CHANGE: 'Khóa / Mở khóa tài khoản',
+  USER_SOFT_LOCK: 'Khóa mềm tài khoản',
+  USER_DELETE: 'Xóa tài khoản',
+  ORDER_APPROVE: 'Duyệt đơn hàng',
+  ORDER_STATUS_UPDATE: 'Cập nhật giao nhận / thanh toán',
+  ORDER_CANCEL: 'Hủy đơn hàng',
+  PRODUCT_CREATE: 'Thêm sản phẩm',
+  PRODUCT_UPDATE: 'Cập nhật sản phẩm',
+  PRODUCT_DELETE: 'Xóa sản phẩm',
+  PRODUCT_STOCK_ADJUST: 'Điều chỉnh tồn kho',
+  PRODUCT_IMAGE_UPLOAD: 'Tải lên ảnh sản phẩm',
+  CATEGORY_CREATE: 'Tạo danh mục',
+  CATEGORY_UPDATE: 'Cập nhật danh mục',
+  CATEGORY_DELETE: 'Xóa danh mục',
+  BRAND_CREATE: 'Tạo thương hiệu',
+  BRAND_UPDATE: 'Cập nhật thương hiệu',
+  BRAND_DELETE: 'Xóa thương hiệu',
+  VOUCHER_CREATE: 'Tạo mã giảm giá',
+  VOUCHER_UPDATE: 'Cập nhật mã giảm giá',
+  VOUCHER_DELETE: 'Xóa mã giảm giá',
+  PASSWORD_CHANGE: 'Đổi mật khẩu',
+  PASSWORD_RESET: 'Đặt lại mật khẩu',
+};
 
 const ACTION_OPTIONS = [
   { value: '', label: 'Tất cả hành động' },
-  { value: 'USER_CREATE', label: 'Tạo tài khoản' },
-  { value: 'USER_UPDATE', label: 'Cập nhật tài khoản' },
-  { value: 'USER_ROLE_CHANGE', label: 'Thay đổi vai trò' },
-  { value: 'USER_STATUS_CHANGE', label: 'Khóa / Mở khóa tài khoản' },
-  { value: 'USER_DELETE', label: 'Xóa tài khoản' },
-  { value: 'ORDER_APPROVE', label: 'Duyệt đơn hàng' },
-  { value: 'ORDER_STATUS_UPDATE', label: 'Cập nhật giao nhận / thanh toán' },
-  { value: 'ORDER_CANCEL', label: 'Hủy đơn hàng' },
+  ...Object.entries(ACTION_LABELS).map(([value, label]) => ({ value, label })),
 ];
 
 function getActionBadgeClass(action = '') {
@@ -83,21 +111,13 @@ export function AdminAuditLogsPage() {
         const meta = res.data?.pagination || payload?.pagination || null;
 
         setLogs(rows);
-        if (meta) {
-          setPagination({
-            page: Number(meta.page || targetPage),
-            limit: Number(meta.limit || 20),
-            total: Number(meta.total || rows.length),
-            totalPages: Math.max(1, Number(meta.totalPages || meta.total_pages || 1)),
-          });
-        } else {
-          setPagination({
+        setPagination(
+          normalizePagination(meta, {
             page: targetPage,
             limit: 20,
-            total: rows.length,
-            totalPages: 1,
-          });
-        }
+            fallbackTotal: rows.length,
+          })
+        );
       } catch (err) {
         if (isCanceledRequest(err)) return;
         toast.error(getApiErrorMessage(err, 'Không thể tải nhật ký kiểm toán quản trị.'));
@@ -272,12 +292,18 @@ export function AdminAuditLogsPage() {
                     </td>
                     <td className="px-4 py-3.5 whitespace-nowrap">
                       <span
+                        title={ACTION_LABELS[log.action] || log.action}
                         className={`inline-flex items-center rounded-lg border px-2.5 py-0.5 font-mono text-[11px] font-bold ${getActionBadgeClass(
                           log.action
                         )}`}
                       >
                         {log.action}
                       </span>
+                      {ACTION_LABELS[log.action] && (
+                        <p className="mt-0.5 text-[11px] text-slate-500">
+                          {ACTION_LABELS[log.action]}
+                        </p>
+                      )}
                     </td>
                     <td className="px-4 py-3.5 whitespace-nowrap text-xs font-semibold text-slate-700">
                       <span>{log.target_type}</span>

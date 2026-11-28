@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   Activity,
@@ -16,7 +16,7 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import { publicApi } from '../../api/clients';
+import { isCanceledRequest, publicApi } from '../../api/clients';
 import { useAdminAuth } from '../../contexts/PortalAuthContext';
 import { useToast } from '../../contexts/ToastContext';
 import { useModalDialog } from '../../utils/useModalDialog';
@@ -94,11 +94,21 @@ export function AdminLayout() {
     latencyMs: null,
   });
 
-  const checkHealth = useCallback(async () => {
+  const healthControllerRef = useRef(null);
+
+  const checkHealth = useCallback(async ({ signal } = {}) => {
+    let activeSignal = signal;
+    if (!activeSignal) {
+      healthControllerRef.current?.abort();
+      const controller = new AbortController();
+      healthControllerRef.current = controller;
+      activeSignal = controller.signal;
+    }
+
     setHealthState((prev) => ({ ...prev, checking: true }));
     const started = performance.now();
     try {
-      const res = await publicApi.get('/health');
+      const res = await publicApi.get('/health', { signal: activeSignal });
       const elapsed = Math.max(1, Math.round(performance.now() - started));
       const payload = res.data?.data || {};
       setHealthState({
@@ -107,7 +117,8 @@ export function AdminLayout() {
         database: payload.database || 'CONNECTED',
         latencyMs: elapsed,
       });
-    } catch {
+    } catch (err) {
+      if (isCanceledRequest(err)) return;
       setHealthState({
         checking: false,
         ok: false,
@@ -118,15 +129,20 @@ export function AdminLayout() {
   }, []);
 
   useEffect(() => {
-    checkHealth();
+    const controller = new AbortController();
+    checkHealth({ signal: controller.signal });
+    return () => {
+      controller.abort();
+      healthControllerRef.current?.abort();
+    };
   }, [checkHealth]);
 
   useEffect(() => {
     setMobileMenuOpen(false);
   }, [location.pathname]);
 
-  const handleLogout = () => {
-    logout();
+  const handleLogout = async () => {
+    await logout();
     toast.info('Đã kết thúc phiên làm việc trên Admin Console.', {
       title: 'Đăng xuất thành công',
     });

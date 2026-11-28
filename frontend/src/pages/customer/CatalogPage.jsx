@@ -15,7 +15,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { getApiErrorMessage, isCanceledRequest, publicApi } from '../../api/clients';
 import { ProductCard } from '../../components/customer/ProductCard';
 import { ProductFilterSidebar } from '../../components/customer/ProductFilterSidebar';
-import { formatCurrency } from '../../utils/format';
+import { formatCurrency, normalizePagination } from '../../utils/format';
 import { useModalDialog } from '../../utils/useModalDialog';
 
 const PAGE_SIZE = 12;
@@ -135,21 +135,13 @@ export function CatalogPage() {
         const list = Array.isArray(res.data?.data) ? res.data.data : [];
         const meta = res.data?.pagination;
         setProducts(list);
-        if (meta && typeof meta === 'object') {
-          setPagination({
-            page: Number(meta.page) || filters.page,
-            limit: Number(meta.limit) || PAGE_SIZE,
-            total: Number(meta.total) ?? list.length,
-            total_pages: Math.max(1, Number(meta.total_pages) || 1),
-          });
-        } else {
-          setPagination({
-            page: 1,
+        setPagination(
+          normalizePagination(meta, {
+            page: filters.page,
             limit: PAGE_SIZE,
-            total: list.length,
-            total_pages: 1,
-          });
-        }
+            fallbackTotal: list.length,
+          })
+        );
       })
       .catch((err) => {
         if (isCanceledRequest(err)) return;
@@ -471,7 +463,8 @@ export function CatalogPage() {
                 <span>
                   Đang xem các sản phẩm chính hãng của thương hiệu{' '}
                   <strong className="font-bold underline decoration-lumiere-400">{selectedBrand.name}</strong>
-                  {selectedBrand.origin ? ` (${selectedBrand.origin})` : ''} • {products.length} sản phẩm
+                  {selectedBrand.origin ? ` (${selectedBrand.origin})` : ''} •{' '}
+                  {pagination?.total ?? products.length} sản phẩm
                 </span>
               </div>
               <div className="flex items-center gap-2">

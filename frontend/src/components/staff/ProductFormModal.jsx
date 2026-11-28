@@ -207,10 +207,10 @@ export function ProductFormModal({
     if (
       trimmedImageUrl &&
       (!isSafeImageUrl(trimmedImageUrl) ||
-        !/^(https?:\/\/\S+|\/uploads\/\S+)$/i.test(trimmedImageUrl))
+        !/^(https?:\/\/\S+|\/uploads\/products\/[a-zA-Z0-9._-]+)$/i.test(trimmedImageUrl))
     ) {
       setFormError(
-        'Đường dẫn hình ảnh sản phẩm phải là URL https://, http:// hoặc đường dẫn tải lên /uploads/...'
+        'Đường dẫn hình ảnh sản phẩm phải là URL https://, http:// hoặc đường dẫn /uploads/products/...'
       );
       return;
     }

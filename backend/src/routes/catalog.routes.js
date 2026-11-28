@@ -2,6 +2,7 @@ const express = require('express');
 const catalogController = require('../controllers/catalog.controller');
 const reviewController = require('../controllers/review.controller');
 const { optionalAuth, authenticate, authorizeRoles } = require('../middlewares/auth.middleware');
+const { reviewWriteRateLimiter } = require('../middlewares/rateLimit.middleware');
 
 const router = express.Router();
 
@@ -17,6 +18,7 @@ router.post(
   '/products/:id/reviews',
   authenticate,
   authorizeRoles('CUSTOMER'),
+  reviewWriteRateLimiter,
   reviewController.upsertProductReview
 );
 

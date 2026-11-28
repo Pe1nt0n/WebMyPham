@@ -12,7 +12,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { staffApi } from '../../api/clients';
+import { isCanceledRequest, staffApi } from '../../api/clients';
 import { ConfirmModal } from '../../components/common/ConfirmModal';
 import { useToast } from '../../contexts/ToastContext';
 import { formatCurrency, formatDateTime, getApiErrorMessage } from '../../utils/format';
@@ -68,20 +68,28 @@ export function StaffVouchersPage() {
 
   useModalDialog({ isOpen: modalOpen, onClose: closeModal, disabled: saving });
 
-  const fetchVouchers = useCallback(async () => {
-    setLoading(true);
-    try {
-      const res = await staffApi.get('/staff/vouchers');
-      setVouchers(Array.isArray(res.data?.data) ? res.data.data : []);
-    } catch (err) {
-      toast.error(getApiErrorMessage(err, 'Không thể tải danh sách mã giảm giá.'));
-    } finally {
-      setLoading(false);
-    }
-  }, [toast]);
+  const fetchVouchers = useCallback(
+    async ({ signal } = {}) => {
+      setLoading(true);
+      try {
+        const res = await staffApi.get('/staff/vouchers', { signal });
+        setVouchers(Array.isArray(res.data?.data) ? res.data.data : []);
+      } catch (err) {
+        if (isCanceledRequest(err)) return;
+        toast.error(getApiErrorMessage(err, 'Không thể tải danh sách mã giảm giá.'));
+      } finally {
+        if (!signal?.aborted) {
+          setLoading(false);
+        }
+      }
+    },
+    [toast]
+  );
 
   useEffect(() => {
-    fetchVouchers();
+    const controller = new AbortController();
+    fetchVouchers({ signal: controller.signal });
+    return () => controller.abort();
   }, [fetchVouchers]);
 
   const openCreateModal = () => {
@@ -132,6 +140,22 @@ export function StaffVouchersPage() {
     if (form.discount_type === 'PERCENT' && discountValue > 100) {
       setFormError('Phần trăm giảm giá không được vượt quá 100%.');
       return;
+    }
+    if (
+      form.discount_type === 'PERCENT' &&
+      maxDiscount !== null &&
+      (!Number.isFinite(maxDiscount) || maxDiscount < 0.01)
+    ) {
+      setFormError('Mức giảm tối đa phải lớn hơn 0 (tối thiểu 0.01) hoặc để trống.');
+      return;
+    }
+    if (form.starts_at && form.expires_at) {
+      const startTime = new Date(form.starts_at).getTime();
+      const endTime = new Date(form.expires_at).getTime();
+      if (!Number.isFinite(startTime) || !Number.isFinite(endTime) || endTime <= startTime) {
+        setFormError('Thời gian hết hạn hiệu lực phải sau thời gian bắt đầu hiệu lực.');
+        return;
+      }
     }
 
     const payload = {
@@ -277,7 +301,7 @@ export function StaffVouchersPage() {
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={fetchVouchers}
+            onClick={() => fetchVouchers()}
             disabled={loading}
             className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors"
           >
@@ -510,7 +534,8 @@ export function StaffVouchersPage() {
                   </label>
                   <input
                     type="number"
-                    min="1"
+                    min="0.01"
+                    step="any"
                     max={form.discount_type === 'PERCENT' ? 100 : undefined}
                     required
                     value={form.discount_value}
@@ -540,7 +565,8 @@ export function StaffVouchersPage() {
                   </label>
                   <input
                     type="number"
-                    min="0"
+                    min="0.01"
+                    step="any"
                     disabled={form.discount_type !== 'PERCENT'}
                     value={form.max_discount_amount}
                     onChange={(e) =>

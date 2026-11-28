@@ -23,7 +23,8 @@ const {
   safeRollback,
 } = require('../utils/validators');
 const { recordStockMovement, recordAuditLog } = require('../utils/audit');
-const { buildCsv, formatDateTimeCsv } = require('../utils/csv');
+const { MAX_CSV_ROWS, buildCsv, formatDateTimeCsv } = require('../utils/csv');
+const { fetchOrderDetailsById, fetchOrderItemCounts } = require('../services/orderQuery.service');
 
 const ALLOWED_ORDER_STATUSES = ['PENDING', 'APPROVED', 'SHIPPING', 'DELIVERED', 'CANCELLED'];
 const ALLOWED_PAYMENT_STATUSES = ['UNPAID', 'PAID', 'REFUNDED'];
@@ -36,75 +37,11 @@ const VALID_STATUS_TRANSITIONS = {
  * Truy vấn đầy đủ chi tiết 1 đơn hàng cho Nhân viên (kèm thông tin khách, nhân viên, hóa đơn & tồn kho thực tế)
  */
 async function fetchStaffOrderDetail(orderId, queryExecutor = pool) {
-  const [orderRows] = await queryExecutor.query(
-    `SELECT o.*,
-            c.username AS customer_username, c.full_name AS customer_name, c.email AS customer_email, c.phone AS customer_phone,
-            s.username AS staff_username, s.full_name AS staff_name,
-            cb.full_name AS cancelled_by_name
-     FROM orders o
-     INNER JOIN users c ON c.id = o.customer_id
-     LEFT JOIN users s ON s.id = o.staff_id
-     LEFT JOIN users cb ON cb.id = o.cancelled_by
-     WHERE o.id = ?
-     LIMIT 1`,
-    [orderId]
-  );
-
-  if (orderRows.length === 0) {
-    return null;
-  }
-
-  const order = orderRows[0];
-
-  const [itemRows] = await queryExecutor.query(
-    `SELECT od.id, od.product_id,
-            p.name AS product_name, b.name AS brand_name, p.volume, p.image_url,
-            p.stock_quantity AS current_stock,
-            od.quantity, od.unit_price, od.subtotal
-     FROM order_details od
-     INNER JOIN products p ON p.id = od.product_id
-     INNER JOIN brands b ON b.id = p.brand_id
-     WHERE od.order_id = ?
-     ORDER BY od.id ASC`,
-    [orderId]
-  );
-
-  const [invoiceRows] = await queryExecutor.query(
-    `SELECT id, invoice_code, order_id, issued_by, issued_date, total_amount, note
-     FROM invoices
-     WHERE order_id = ?
-     LIMIT 1`,
-    [orderId]
-  );
-
-  const invoice = invoiceRows[0]
-    ? {
-        ...invoiceRows[0],
-        total_amount: Number(invoiceRows[0].total_amount),
-      }
-    : null;
-
-  return {
-    ...order,
-    subtotal_amount: Number(order.subtotal_amount),
-    shipping_fee: Number(order.shipping_fee),
-    discount_amount: Number(order.discount_amount),
-    voucher_code: order.voucher_code || null,
-    total_amount: Number(order.total_amount),
-    invoice,
-    items: itemRows.map((row) => {
-      const qty = Number(row.quantity);
-      const currentStock = Number(row.current_stock);
-      return {
-        ...row,
-        quantity: qty,
-        current_stock: currentStock,
-        is_stock_sufficient: currentStock >= qty,
-        unit_price: Number(row.unit_price),
-        subtotal: Number(row.subtotal),
-      };
-    }),
-  };
+  return fetchOrderDetailsById(queryExecutor, orderId, {
+    includeCustomerInfo: true,
+    includeStockInfo: true,
+    includeInvoiceCode: false,
+  });
 }
 
 /**
@@ -120,13 +57,7 @@ function buildInvoiceCode(orderId, dateObj = new Date()) {
   return `HD-${yyyy}${mm}${dd}-${paddedOrderId}`;
 }
 
-/**
- * GET /api/staff/orders — Danh sách đơn hàng toàn cửa hàng kèm bộ lọc trạng thái, từ khóa, ngày đặt
- */
-const getStaffOrders = asyncHandler(async (req, res) => {
-  const { status, search, from_date, to_date } = req.query;
-  const { fromDate, toDate } = parseDateRange(from_date, to_date);
-
+function buildStaffOrderFilters({ status, search, fromDate, toDate }) {
   const conditions = [];
   const params = [];
 
@@ -149,14 +80,14 @@ const getStaffOrders = asyncHandler(async (req, res) => {
 
     if (/^\d+$/.test(numericId) && Number.isSafeInteger(Number(numericId))) {
       conditions.push(
-        "(o.id = ? OR o.recipient_name LIKE ? ESCAPE '\\\\' OR o.recipient_phone LIKE ? ESCAPE '\\\\' OR c.full_name LIKE ? ESCAPE '\\\\' OR c.username LIKE ? ESCAPE '\\\\' OR i.invoice_code LIKE ? ESCAPE '\\\\')"
+        "(o.id = ? OR o.recipient_name LIKE ? ESCAPE '\\\\' OR o.recipient_phone LIKE ? ESCAPE '\\\\' OR c.full_name LIKE ? ESCAPE '\\\\' OR c.username LIKE ? ESCAPE '\\\\' OR c.email LIKE ? ESCAPE '\\\\' OR i.invoice_code LIKE ? ESCAPE '\\\\')"
       );
-      params.push(Number(numericId), keyword, keyword, keyword, keyword, keyword);
+      params.push(Number(numericId), keyword, keyword, keyword, keyword, keyword, keyword);
     } else {
       conditions.push(
-        "(o.recipient_name LIKE ? ESCAPE '\\\\' OR o.recipient_phone LIKE ? ESCAPE '\\\\' OR c.full_name LIKE ? ESCAPE '\\\\' OR c.username LIKE ? ESCAPE '\\\\' OR i.invoice_code LIKE ? ESCAPE '\\\\')"
+        "(o.recipient_name LIKE ? ESCAPE '\\\\' OR o.recipient_phone LIKE ? ESCAPE '\\\\' OR c.full_name LIKE ? ESCAPE '\\\\' OR c.username LIKE ? ESCAPE '\\\\' OR c.email LIKE ? ESCAPE '\\\\' OR i.invoice_code LIKE ? ESCAPE '\\\\')"
       );
-      params.push(keyword, keyword, keyword, keyword, keyword);
+      params.push(keyword, keyword, keyword, keyword, keyword, keyword);
     }
   }
 
@@ -171,8 +102,21 @@ const getStaffOrders = asyncHandler(async (req, res) => {
     params.push(`${toDate} 23:59:59`);
   }
 
+  return {
+    whereSql: conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '',
+    params,
+  };
+}
+
+/**
+ * GET /api/staff/orders — Danh sách đơn hàng toàn cửa hàng kèm bộ lọc trạng thái, từ khóa, ngày đặt
+ */
+const getStaffOrders = asyncHandler(async (req, res) => {
+  const { status, search, from_date, to_date } = req.query;
+  const { fromDate, toDate } = parseDateRange(from_date, to_date);
+  const { whereSql, params } = buildStaffOrderFilters({ status, search, fromDate, toDate });
+
   const pagination = parsePaginationParams(req.query);
-  const whereSql = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
   const limitSql = pagination.isPaginated ? 'LIMIT ? OFFSET ?' : '';
   const queryParams = pagination.isPaginated
     ? [...params, pagination.limit, pagination.offset]
@@ -195,24 +139,23 @@ const getStaffOrders = asyncHandler(async (req, res) => {
               o.subtotal_amount, o.shipping_fee, o.discount_amount, o.voucher_code,
               o.total_amount, o.shipping_address, o.payment_method, o.payment_status, o.note, o.status,
               o.cancelled_by, cb.full_name AS cancelled_by_name, o.cancelled_at, o.cancel_reason,
-              COALESCE(od_agg.item_count, 0) AS item_count,
               i.id AS invoice_id, i.invoice_code
        FROM orders o
        INNER JOIN users c ON c.id = o.customer_id
        LEFT JOIN users s ON s.id = o.staff_id
        LEFT JOIN users cb ON cb.id = o.cancelled_by
        LEFT JOIN invoices i ON i.order_id = o.id
-       LEFT JOIN (
-         SELECT order_id, COUNT(*) AS item_count
-         FROM order_details
-         GROUP BY order_id
-       ) od_agg ON od_agg.order_id = o.id
        ${whereSql}
        ORDER BY o.order_date DESC, o.id DESC
        ${limitSql}`,
       queryParams
     ),
   ]);
+
+  const itemCountMap = await fetchOrderItemCounts(
+    pool,
+    rows.map((row) => row.id)
+  );
 
   const data = rows.map((row) => ({
     ...row,
@@ -221,7 +164,7 @@ const getStaffOrders = asyncHandler(async (req, res) => {
     discount_amount: Number(row.discount_amount),
     voucher_code: row.voucher_code || null,
     total_amount: Number(row.total_amount),
-    item_count: Number(row.item_count),
+    item_count: itemCountMap.get(row.id) || 0,
   }));
 
   return sendSuccess(res, 200, 'Lấy danh sách đơn hàng thành công', data, {
@@ -443,7 +386,7 @@ const updateOrderStatus = asyncHandler(async (req, res) => {
       throw new AppError(400, 'VALIDATION_ERROR', 'Trạng thái đơn hàng không hợp lệ.');
     }
     requestedStatus = rawStatus.trim().toUpperCase();
-    if (!ALLOWED_ORDER_STATUSES.includes(requestedStatus)) {
+    if (!['SHIPPING', 'DELIVERED'].includes(requestedStatus)) {
       throw new AppError(
         400,
         'VALIDATION_ERROR',
@@ -498,17 +441,27 @@ const updateOrderStatus = asyncHandler(async (req, res) => {
 
     if (requestedPaymentStatus) {
       if (requestedPaymentStatus === 'REFUNDED') {
-        if (nextStatus !== 'CANCELLED') {
+        if (nextStatus !== 'CANCELLED' || order.payment_status !== 'PAID') {
           throw new AppError(
             400,
-            'INVALID_ORDER_STATUS',
-            'Chỉ có thể chuyển trạng thái thanh toán sang REFUNDED đối với đơn hàng đã hủy.'
+            'INVALID_PAYMENT_STATUS',
+            'Chỉ có thể chuyển trạng thái thanh toán sang REFUNDED đối với đơn hàng đã hủy và đã thanh toán (PAID).'
           );
         }
+      } else if (
+        requestedPaymentStatus === 'UNPAID' &&
+        nextStatus === 'DELIVERED' &&
+        order.payment_status === 'PAID'
+      ) {
+        throw new AppError(
+          400,
+          'INVALID_PAYMENT_STATUS',
+          'Không thể hoàn tác trạng thái thanh toán về UNPAID đối với đơn hàng đã giao và đã thanh toán.'
+        );
       } else if (!['PENDING', 'APPROVED', 'SHIPPING', 'DELIVERED'].includes(nextStatus)) {
         throw new AppError(
           400,
-          'INVALID_ORDER_STATUS',
+          'INVALID_PAYMENT_STATUS',
           `Không thể đặt trạng thái thanh toán '${requestedPaymentStatus}' cho đơn hàng đang ở trạng thái '${nextStatus}'.`
         );
       }
@@ -682,7 +635,7 @@ const cancelOrder = asyncHandler(async (req, res) => {
 
     if (order.voucher_code) {
       await connection.query(
-        'UPDATE vouchers SET used_count = GREATEST(0, used_count - 1) WHERE code = ?',
+        'UPDATE vouchers SET used_count = CASE WHEN used_count > 0 THEN used_count - 1 ELSE 0 END WHERE code = ?',
         [order.voucher_code]
       );
     }
@@ -719,36 +672,15 @@ const cancelOrder = asyncHandler(async (req, res) => {
 });
 
 /**
- * GET /api/staff/orders/export-csv?status=&from=&to= — Xuất danh sách đơn hàng đã lọc ra CSV (UTF-8 BOM)
+ * GET /api/staff/orders/export-csv?status=&search=&from=&to= — Xuất danh sách đơn hàng đã lọc ra CSV (UTF-8 BOM)
  */
 const exportOrdersCsv = asyncHandler(async (req, res) => {
-  const { status } = req.query;
+  const { status, search } = req.query;
   const fromRaw = req.query.from ?? req.query.from_date;
   const toRaw = req.query.to ?? req.query.to_date;
   const { fromDate, toDate } = parseDateRange(fromRaw, toRaw);
+  const { whereSql, params } = buildStaffOrderFilters({ status, search, fromDate, toDate });
 
-  const conditions = [];
-  const params = [];
-
-  if (status !== undefined && String(status).trim() !== '') {
-    const normalizedStatus = String(status).trim().toUpperCase();
-    if (!ALLOWED_ORDER_STATUSES.includes(normalizedStatus)) {
-      throw new AppError(400, 'VALIDATION_ERROR', 'Trạng thái đơn hàng lọc không hợp lệ.');
-    }
-    conditions.push('o.status = ?');
-    params.push(normalizedStatus);
-  }
-
-  if (fromDate) {
-    conditions.push('o.order_date >= ?');
-    params.push(`${fromDate} 00:00:00`);
-  }
-  if (toDate) {
-    conditions.push('o.order_date <= ?');
-    params.push(`${toDate} 23:59:59`);
-  }
-
-  const whereSql = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
   const [rows] = await pool.query(
     `SELECT o.id, o.order_date, c.full_name AS customer_name,
             o.recipient_name, o.recipient_phone, o.shipping_address,
@@ -758,10 +690,15 @@ const exportOrdersCsv = asyncHandler(async (req, res) => {
      FROM orders o
      INNER JOIN users c ON c.id = o.customer_id
      LEFT JOIN users s ON s.id = o.staff_id
+     LEFT JOIN invoices i ON i.order_id = o.id
      ${whereSql}
-     ORDER BY o.order_date DESC, o.id DESC`,
-    params
+     ORDER BY o.order_date DESC, o.id DESC
+     LIMIT ?`,
+    [...params, MAX_CSV_ROWS + 1]
   );
+
+  const isTruncated = rows.length > MAX_CSV_ROWS;
+  const exportRows = isTruncated ? rows.slice(0, MAX_CSV_ROWS) : rows;
 
   const headers = [
     'Mã đơn hàng',
@@ -781,7 +718,7 @@ const exportOrdersCsv = asyncHandler(async (req, res) => {
     'Nhân viên xử lý',
   ];
 
-  const csvRows = rows.map((row) => [
+  const csvRows = exportRows.map((row) => [
     `#${row.id}`,
     formatDateTimeCsv(row.order_date),
     row.customer_name,
@@ -802,6 +739,8 @@ const exportOrdersCsv = asyncHandler(async (req, res) => {
   const csvContent = buildCsv(headers, csvRows);
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
   res.setHeader('Content-Disposition', 'attachment; filename="lumiere-orders.csv"');
+  res.setHeader('X-CSV-Truncated', isTruncated ? 'true' : 'false');
+  res.setHeader('X-CSV-Limit', String(MAX_CSV_ROWS));
   return res.status(200).send(csvContent);
 });
 

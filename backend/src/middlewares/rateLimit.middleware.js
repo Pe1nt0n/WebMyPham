@@ -73,13 +73,27 @@ function createRateLimiter({
 
 const authRateLimiter = createRateLimiter({ keyPrefix: 'auth' });
 
+function resolveGranularLimit(envKey, defaultMax) {
+  if (process.env[envKey] !== undefined && String(process.env[envKey]).trim() !== '') {
+    return Number(process.env[envKey]);
+  }
+  const authMax = Number(process.env.AUTH_RATE_LIMIT_MAX);
+  if (Number.isFinite(authMax) && authMax > 100) {
+    return authMax;
+  }
+  return defaultMax;
+}
+
+const passwordResetRateLimiter = createRateLimiter({
+  keyPrefix: 'password-reset',
+  windowMsResolver: () => Number(process.env.AUTH_RATE_LIMIT_WINDOW_MS) || 15 * 60 * 1000,
+  maxResolver: () => resolveGranularLimit('PASSWORD_RESET_RATE_LIMIT_MAX', 10),
+});
+
 const changePasswordRateLimiter = createRateLimiter({
   keyPrefix: 'change-password',
   windowMsResolver: () => Number(process.env.AUTH_RATE_LIMIT_WINDOW_MS) || 15 * 60 * 1000,
-  maxResolver: () =>
-    Number(process.env.CHANGE_PASSWORD_RATE_LIMIT_MAX) ||
-    Number(process.env.AUTH_RATE_LIMIT_MAX) ||
-    10,
+  maxResolver: () => resolveGranularLimit('CHANGE_PASSWORD_RATE_LIMIT_MAX', 10),
 });
 
 const orderCreateRateLimiter = createRateLimiter({
@@ -88,9 +102,52 @@ const orderCreateRateLimiter = createRateLimiter({
   maxResolver: () => Number(process.env.ORDER_RATE_LIMIT_MAX) || 20,
 });
 
+const voucherValidateRateLimiter = createRateLimiter({
+  keyPrefix: 'voucher-validate',
+  windowMsResolver: () => Number(process.env.AUTH_RATE_LIMIT_WINDOW_MS) || 15 * 60 * 1000,
+  maxResolver: () => resolveGranularLimit('VOUCHER_RATE_LIMIT_MAX', 60),
+});
+
+const reviewWriteRateLimiter = createRateLimiter({
+  keyPrefix: 'review-write',
+  windowMsResolver: () => Number(process.env.AUTH_RATE_LIMIT_WINDOW_MS) || 15 * 60 * 1000,
+  maxResolver: () => resolveGranularLimit('REVIEW_RATE_LIMIT_MAX', 20),
+});
+
+const cartSyncRateLimiter = createRateLimiter({
+  keyPrefix: 'cart-sync',
+  windowMsResolver: () => Number(process.env.AUTH_RATE_LIMIT_WINDOW_MS) || 15 * 60 * 1000,
+  maxResolver: () => resolveGranularLimit('CART_RATE_LIMIT_MAX', 120),
+});
+
+const wishlistWriteRateLimiter = createRateLimiter({
+  keyPrefix: 'wishlist-write',
+  windowMsResolver: () => Number(process.env.AUTH_RATE_LIMIT_WINDOW_MS) || 15 * 60 * 1000,
+  maxResolver: () => resolveGranularLimit('WISHLIST_RATE_LIMIT_MAX', 120),
+});
+
+const uploadImageRateLimiter = createRateLimiter({
+  keyPrefix: 'upload-image',
+  windowMsResolver: () => Number(process.env.AUTH_RATE_LIMIT_WINDOW_MS) || 15 * 60 * 1000,
+  maxResolver: () => resolveGranularLimit('UPLOAD_RATE_LIMIT_MAX', 30),
+});
+
+const csvExportRateLimiter = createRateLimiter({
+  keyPrefix: 'csv-export',
+  windowMsResolver: () => Number(process.env.AUTH_RATE_LIMIT_WINDOW_MS) || 15 * 60 * 1000,
+  maxResolver: () => resolveGranularLimit('EXPORT_RATE_LIMIT_MAX', 30),
+});
+
 module.exports = {
   createRateLimiter,
   authRateLimiter,
+  passwordResetRateLimiter,
   changePasswordRateLimiter,
   orderCreateRateLimiter,
+  voucherValidateRateLimiter,
+  reviewWriteRateLimiter,
+  cartSyncRateLimiter,
+  wishlistWriteRateLimiter,
+  uploadImageRateLimiter,
+  csvExportRateLimiter,
 };
