@@ -200,6 +200,26 @@ export const ORDER_STATUS_CONFIG = {
     dotClass: 'bg-emerald-500',
     description: 'Đơn hàng đã được duyệt, trừ tồn kho và phát hành hóa đơn bán lẻ.',
   },
+  SHIPPING: {
+    value: 'SHIPPING',
+    label: 'Đang giao hàng',
+    shortLabel: 'Đang giao',
+    color: 'sky',
+    badgeClass: 'bg-sky-50 text-sky-700 border border-sky-200 ring-1 ring-inset ring-sky-600/15',
+    className: 'bg-sky-50 text-sky-700 border border-sky-200',
+    dotClass: 'bg-sky-500',
+    description: 'Đơn hàng đã được bàn giao cho đơn vị vận chuyển và đang trên đường tới người nhận.',
+  },
+  DELIVERED: {
+    value: 'DELIVERED',
+    label: 'Đã giao hàng',
+    shortLabel: 'Đã giao',
+    color: 'teal',
+    badgeClass: 'bg-teal-50 text-teal-700 border border-teal-200 ring-1 ring-inset ring-teal-600/15',
+    className: 'bg-teal-50 text-teal-700 border border-teal-200',
+    dotClass: 'bg-teal-500',
+    description: 'Đơn hàng đã giao thành công đến tay khách hàng.',
+  },
   CANCELLED: {
     value: 'CANCELLED',
     label: 'Đã hủy',
@@ -211,6 +231,50 @@ export const ORDER_STATUS_CONFIG = {
     description: 'Đơn hàng đã bị hủy.',
   },
 };
+
+/**
+ * Cấu hình nhãn & màu sắc badge cho Trạng thái Thanh toán (orders.payment_status)
+ */
+export const PAYMENT_STATUS_CONFIG = {
+  UNPAID: {
+    value: 'UNPAID',
+    label: 'Chưa thanh toán',
+    shortLabel: 'Chưa thanh toán',
+    color: 'amber',
+    badgeClass: 'bg-amber-50 text-amber-700 border border-amber-200 ring-1 ring-inset ring-amber-600/15',
+    dotClass: 'bg-amber-500',
+  },
+  PAID: {
+    value: 'PAID',
+    label: 'Đã thanh toán',
+    shortLabel: 'Đã thanh toán',
+    color: 'emerald',
+    badgeClass: 'bg-emerald-50 text-emerald-700 border border-emerald-200 ring-1 ring-inset ring-emerald-600/15',
+    dotClass: 'bg-emerald-500',
+  },
+  REFUNDED: {
+    value: 'REFUNDED',
+    label: 'Đã hoàn tiền',
+    shortLabel: 'Đã hoàn tiền',
+    color: 'purple',
+    badgeClass: 'bg-purple-50 text-purple-700 border border-purple-200 ring-1 ring-inset ring-purple-600/15',
+    dotClass: 'bg-purple-500',
+  },
+};
+
+/**
+ * Lấy metadata trạng thái đơn hàng an toàn với giá trị mặc định
+ */
+export function getOrderStatusMeta(status) {
+  return ORDER_STATUS_CONFIG[status] || ORDER_STATUS_CONFIG.PENDING;
+}
+
+/**
+ * Lấy metadata trạng thái thanh toán an toàn với giá trị mặc định
+ */
+export function getPaymentStatusMeta(paymentStatus) {
+  return PAYMENT_STATUS_CONFIG[paymentStatus] || PAYMENT_STATUS_CONFIG.UNPAID;
+}
 
 /**
  * Nhãn hiển thị tiếng Việt cho Phương thức Thanh toán (orders.payment_method)
@@ -356,6 +420,21 @@ export function sanitizeImageUrl(url) {
 }
 
 /**
+ * Kiểm tra số điện thoại hợp lệ: chỉ gồm chữ số, khoảng trắng, dấu chấm, dấu gạch ngang,
+ * tùy chọn dấu '+' ở đầu, và phải chứa từ 8 đến 15 chữ số thực tế (từ chối "--------").
+ * @param {string | null | undefined} phone
+ * @returns {boolean}
+ */
+export function isValidPhone(phone) {
+  if (typeof phone !== 'string') return false;
+  const trimmed = phone.trim();
+  if (!trimmed) return false;
+  if (!/^\+?[0-9\s.-]+$/.test(trimmed)) return false;
+  const digits = trimmed.replace(/\D/g, '');
+  return digits.length >= 8 && digits.length <= 15;
+}
+
+/**
  * Danh sách phân loại làn da chuẩn hóa dùng cho bộ lọc Storefront & Form Sản phẩm Staff
  */
 export const SKIN_TYPES = [
@@ -365,3 +444,20 @@ export const SKIN_TYPES = [
   'Da nhạy cảm',
   'Da hỗn hợp',
 ];
+
+/**
+ * Ngưỡng miễn phí vận chuyển và phí giao hàng tiêu chuẩn (đồng bộ 100% với Backend)
+ */
+export const FREE_SHIPPING_THRESHOLD = 499000;
+export const STANDARD_SHIPPING_FEE = 30000;
+
+/**
+ * Tính phí vận chuyển tiêu chuẩn dựa trên tạm tính đơn hàng
+ * @param {number} subtotal
+ * @returns {number}
+ */
+export function calculateShippingFee(subtotal) {
+  const amount = Math.max(0, Number(subtotal) || 0);
+  if (amount <= 0) return 0;
+  return amount >= FREE_SHIPPING_THRESHOLD ? 0 : STANDARD_SHIPPING_FEE;
+}

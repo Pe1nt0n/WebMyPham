@@ -20,7 +20,7 @@ import {
 } from '../../api/clients';
 import { useAdminAuth } from '../../contexts/PortalAuthContext';
 import { useToast } from '../../contexts/ToastContext';
-import { formatDateTime, ROLE_CONFIG } from '../../utils/format';
+import { formatDateTime, isValidPhone, ROLE_CONFIG } from '../../utils/format';
 
 export function AdminSystemHealthPage() {
   const { user, updateProfile, changePassword } = useAdminAuth();
@@ -102,6 +102,11 @@ export function AdminSystemHealthPage() {
     e.preventDefault();
     if (!profileForm.full_name.trim() || !profileForm.email.trim()) {
       toast.error('Họ tên và Email Quản trị viên không được để trống.');
+      return;
+    }
+    const trimmedPhone = profileForm.phone.trim();
+    if (trimmedPhone && !isValidPhone(trimmedPhone)) {
+      toast.error('Số điện thoại không hợp lệ (vui lòng nhập 8–15 chữ số).');
       return;
     }
     setSavingProfile(true);
@@ -229,16 +234,49 @@ export function AdminSystemHealthPage() {
                 </p>
               </div>
 
-              <div className="rounded-xl border border-slate-200/80 bg-slate-50/60 p-4">
+              <div
+                className={`rounded-xl border p-4 ${
+                  healthResult && !isDbConnected
+                    ? 'border-rose-200 bg-rose-50/70'
+                    : 'border-slate-200/80 bg-slate-50/60'
+                }`}
+              >
                 <div className="flex items-center justify-between text-xs font-semibold text-slate-500">
                   <span>Cơ sở Dữ liệu</span>
-                  <Database className="h-4 w-4 text-emerald-600" />
+                  <Database
+                    className={`h-4 w-4 ${
+                      !healthResult
+                        ? 'text-slate-400'
+                        : isDbConnected
+                          ? 'text-emerald-600'
+                          : 'text-rose-600'
+                    }`}
+                  />
                 </div>
-                <p className="mt-2 text-base font-bold text-emerald-700">
-                  {isDbConnected || !healthResult
-                    ? 'Đã kết nối sẵn sàng'
-                    : 'Gián đoạn kết nối'}
-                </p>
+                <div className="mt-2 flex items-center gap-2">
+                  {!healthResult ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin text-slate-400 shrink-0" />
+                      <span className="text-base font-bold text-slate-600">
+                        Đang kiểm tra...
+                      </span>
+                    </>
+                  ) : isDbConnected ? (
+                    <>
+                      <CheckCircle2 className="h-5 w-5 text-emerald-600 shrink-0" />
+                      <span className="text-base font-bold text-emerald-700">
+                        Đã kết nối sẵn sàng
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <XCircle className="h-5 w-5 text-rose-600 shrink-0" />
+                      <span className="text-base font-bold text-rose-700">
+                        Gián đoạn kết nối
+                      </span>
+                    </>
+                  )}
+                </div>
                 <p className="mt-1 text-[11px] text-slate-500">
                   Lưu trữ giao dịch, kho hàng &amp; định danh
                 </p>
@@ -282,10 +320,17 @@ export function AdminSystemHealthPage() {
                   {healthData.service || 'lumiere-enterprise-service'}
                 </strong>
               </span>
-              <span className="inline-flex items-center gap-1.5 text-emerald-700 font-semibold">
-                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                Tất cả phân hệ nghiệp vụ đang trực tuyến
-              </span>
+              {isHealthy && isDbConnected ? (
+                <span className="inline-flex items-center gap-1.5 text-emerald-700 font-semibold">
+                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                  Tất cả phân hệ nghiệp vụ đang trực tuyến
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1.5 text-rose-700 font-semibold">
+                  <span className="h-1.5 w-1.5 rounded-full bg-rose-500" />
+                  Phát hiện suy giảm kết nối cơ sở dữ liệu
+                </span>
+              )}
             </div>
           )}
         </div>

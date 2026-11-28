@@ -31,13 +31,6 @@ export function openProductQuickView(product) {
   window.dispatchEvent(new CustomEvent(OPEN_QUICK_VIEW_EVENT, { detail: { product } }));
 }
 
-function getEditorialRating(productId) {
-  const ratings = ['4.9', '4.8', '5.0', '4.9', '4.8'];
-  const reviews = [128, 94, 162, 86, 115];
-  const idx = Math.abs(Number(productId || 0)) % ratings.length;
-  return { score: ratings[idx], count: reviews[idx] };
-}
-
 export function ProductQuickViewModal({ product: initialProduct, onClose, onAddedToCart }) {
   const isOpen = Boolean(initialProduct);
   const { addToCart, getItemQuantity } = useCart();
@@ -92,7 +85,8 @@ export function ProductQuickViewModal({ product: initialProduct, onClose, onAdde
 
   if (!isOpen || !resolved) return null;
 
-  const rating = getEditorialRating(resolved.id);
+  const reviewCount = Math.max(0, Number(resolved.review_count ?? 0));
+  const avgRating = Number(resolved.avg_rating ?? 0);
 
   const handleDecrease = () => {
     setQuantity((prev) => Math.max(1, prev - 1));
@@ -222,11 +216,18 @@ export function ProductQuickViewModal({ product: initialProduct, onClose, onAdde
 
           {/* Đánh giá & Mã tồn kho */}
           <div className="mt-2.5 flex flex-wrap items-center gap-3 text-xs text-stone-600">
-            <span className="inline-flex items-center gap-1 font-semibold text-stone-900">
-              <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400" />
-              <span>{rating.score}</span>
-              <span className="font-normal text-stone-400">({rating.count} đánh giá)</span>
-            </span>
+            {reviewCount > 0 ? (
+              <span className="inline-flex items-center gap-1 font-semibold text-stone-900">
+                <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400" />
+                <span>{avgRating.toFixed(1)}</span>
+                <span className="font-normal text-stone-400">({reviewCount} đánh giá)</span>
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1 text-stone-400">
+                <Star className="h-3.5 w-3.5 text-stone-300" />
+                <span>Chưa có đánh giá</span>
+              </span>
+            )}
             <span className="text-stone-300">|</span>
             {isOutOfStock ? (
               <span className="inline-flex items-center gap-1.5 font-medium text-stone-500">

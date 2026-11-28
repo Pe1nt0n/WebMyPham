@@ -10,14 +10,88 @@ const { sendSuccess } = require('../utils/response');
 const {
   readRequiredString,
   readOptionalString,
+  validatePhoneNumber,
   isNumericPrimitiveInput,
+  parseStrictPositiveId,
+  parsePaginationParams,
+  buildPaginationMeta,
   safeRollback,
 } = require('../utils/validators');
+const {
+  calculateShippingFee,
+  validateVoucherRow,
+  calculateDiscountAmount,
+} = require('../utils/pricing');
 
 const ALLOWED_PAYMENT_METHODS = ['COD', 'BANK_TRANSFER', 'E_WALLET'];
-const ALLOWED_ORDER_STATUSES = ['PENDING', 'APPROVED', 'CANCELLED'];
+const ALLOWED_ORDER_STATUSES = ['PENDING', 'APPROVED', 'SHIPPING', 'DELIVERED', 'CANCELLED'];
 const MAX_ORDER_ITEMS = 50;
 const MAX_TOTAL_AMOUNT = 999999999999.99; // Giới hạn cột DECIMAL(14,2)
+
+/**
+ * Hàm phụ trợ truy vấn đầy đủ chi tiết 1 đơn hàng thuộc sở hữu của khách hàng
+ */
+async function fetchMyOrderDetail(orderId, customerId, queryExecutor = pool) {
+  const [orderRows] = await queryExecutor.query(
+    `SELECT o.*, s.full_name AS staff_name, cb.full_name AS cancelled_by_name
+     FROM orders o
+     LEFT JOIN users s ON s.id = o.staff_id
+     LEFT JOIN users cb ON cb.id = o.cancelled_by
+     WHERE o.id = ? AND o.customer_id = ?
+     LIMIT 1`,
+    [orderId, customerId]
+  );
+
+  if (orderRows.length === 0) {
+    return null;
+  }
+
+  const order = orderRows[0];
+
+  const [itemRows] = await queryExecutor.query(
+    `SELECT od.id, od.product_id,
+            p.name AS product_name, b.name AS brand_name, p.volume, p.image_url,
+            od.quantity, od.unit_price, od.subtotal
+     FROM order_details od
+     INNER JOIN products p ON p.id = od.product_id
+     INNER JOIN brands b ON b.id = p.brand_id
+     WHERE od.order_id = ?
+     ORDER BY od.id ASC`,
+    [orderId]
+  );
+
+  const [invoiceRows] = await queryExecutor.query(
+    `SELECT id, invoice_code, order_id, issued_by, issued_date, total_amount, note
+     FROM invoices
+     WHERE order_id = ?
+     LIMIT 1`,
+    [orderId]
+  );
+
+  const invoice = invoiceRows[0]
+    ? {
+        ...invoiceRows[0],
+        total_amount: Number(invoiceRows[0].total_amount),
+      }
+    : null;
+
+  return {
+    ...order,
+    subtotal_amount: Number(order.subtotal_amount),
+    shipping_fee: Number(order.shipping_fee),
+    discount_amount: Number(order.discount_amount),
+    voucher_code: order.voucher_code || null,
+    total_amount: Number(order.total_amount),
+    invoice_code: invoice ? invoice.invoice_code : null,
+    invoice,
+    items: itemRows.map((row) => ({
+      ...row,
+      quantity: Number(row.quantity),
+      unit_price: Number(row.unit_price),
+      subtotal: Number(row.subtotal),
+    })),
+  };
+}
 
 /**
  * POST /api/orders — Khách hàng tạo đơn đặt hàng mới (status = 'PENDING')
@@ -37,11 +111,10 @@ const createOrder = asyncHandler(async (req, res) => {
     100,
     errors
   );
-  const recipientPhone = readRequiredString(
+  const recipientPhone = validatePhoneNumber(
     req.body?.recipient_phone,
     'Số điện thoại người nhận hàng',
-    20,
-    errors
+    { required: true, errors }
   );
   const shippingAddress = readRequiredString(
     req.body?.shipping_address,
@@ -64,6 +137,8 @@ const createOrder = asyncHandler(async (req, res) => {
   }
 
   const note = readOptionalString(req.body?.note, 'Ghi chú đơn hàng', 255, errors);
+  const rawVoucherCode = readOptionalString(req.body?.voucher_code, 'Mã giảm giá', 40, errors);
+  const voucherCode = rawVoucherCode ? rawVoucherCode.toUpperCase() : null;
   const rawItems = req.body?.items;
 
   if (!Array.isArray(rawItems) || rawItems.length === 0) {
@@ -132,7 +207,7 @@ const createOrder = asyncHandler(async (req, res) => {
 
     const productMap = new Map(productRows.map((p) => [p.id, p]));
     const preparedDetails = [];
-    let totalAmount = 0;
+    let subtotalAmount = 0;
 
     for (const [prodId, requestedQty] of mergedItemsMap.entries()) {
       const dbProduct = productMap.get(prodId);
@@ -156,9 +231,9 @@ const createOrder = asyncHandler(async (req, res) => {
 
       const unitPrice = Number(dbProduct.price);
       const subtotal = Math.round(unitPrice * requestedQty * 100) / 100;
-      totalAmount = Math.round((totalAmount + subtotal) * 100) / 100;
+      subtotalAmount = Math.round((subtotalAmount + subtotal) * 100) / 100;
 
-      if (totalAmount > MAX_TOTAL_AMOUNT) {
+      if (subtotalAmount > MAX_TOTAL_AMOUNT) {
         throw new AppError(
           400,
           'VALIDATION_ERROR',
@@ -176,15 +251,53 @@ const createOrder = asyncHandler(async (req, res) => {
       });
     }
 
+    // 2b. Tính phí vận chuyển (miễn phí từ 499.000₫, dưới ngưỡng thu 30.000₫) & kiểm tra voucher (FOR UPDATE)
+    const shippingFee = calculateShippingFee(subtotalAmount);
+    let discountAmount = 0;
+    let appliedVoucherCode = null;
+
+    if (voucherCode) {
+      const [voucherRows] = await connection.query(
+        'SELECT * FROM vouchers WHERE code = ? FOR UPDATE',
+        [voucherCode]
+      );
+      const voucher = voucherRows[0] || null;
+      validateVoucherRow(voucher, subtotalAmount);
+      discountAmount = calculateDiscountAmount(voucher, subtotalAmount);
+      appliedVoucherCode = voucher.code;
+
+      await connection.query(
+        'UPDATE vouchers SET used_count = used_count + 1 WHERE id = ?',
+        [voucher.id]
+      );
+    }
+
+    const totalAmount = Math.max(
+      0,
+      Math.round((subtotalAmount + shippingFee - discountAmount) * 100) / 100
+    );
+
+    if (totalAmount > MAX_TOTAL_AMOUNT) {
+      throw new AppError(
+        400,
+        'VALIDATION_ERROR',
+        'Tổng giá trị đơn hàng vượt quá hạn mức thanh toán trực tuyến cho phép.'
+      );
+    }
+
     // 3. Ghi đơn hàng mới vào bảng orders (status = 'PENDING', staff_id = NULL, chưa trừ tồn kho)
     const [orderResult] = await connection.query(
       `INSERT INTO orders
-         (customer_id, staff_id, recipient_name, recipient_phone, total_amount, shipping_address, payment_method, note, status)
-       VALUES (?, NULL, ?, ?, ?, ?, ?, ?, 'PENDING')`,
+         (customer_id, staff_id, recipient_name, recipient_phone, subtotal_amount, shipping_fee, discount_amount, voucher_code, total_amount, shipping_address, payment_method, note, status)
+       VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING')`,
       [
         req.user.id,
         recipientName,
         recipientPhone,
+        subtotalAmount,
+        shippingFee,
+        discountAmount,
+        appliedVoucherCode,
         totalAmount,
         shippingAddress,
         paymentMethod,
@@ -223,9 +336,14 @@ const createOrder = asyncHandler(async (req, res) => {
       recipient_name: createdOrder.recipient_name,
       recipient_phone: createdOrder.recipient_phone,
       order_date: createdOrder.order_date,
+      subtotal_amount: Number(createdOrder.subtotal_amount),
+      shipping_fee: Number(createdOrder.shipping_fee),
+      discount_amount: Number(createdOrder.discount_amount),
+      voucher_code: createdOrder.voucher_code || null,
       total_amount: Number(createdOrder.total_amount),
       shipping_address: createdOrder.shipping_address,
       payment_method: createdOrder.payment_method,
+      payment_status: createdOrder.payment_status,
       note: createdOrder.note,
       status: createdOrder.status,
       items: preparedDetails,
@@ -255,20 +373,38 @@ const getMyOrders = asyncHandler(async (req, res) => {
     params.push(normalizedStatus);
   }
 
-  const [orders] = await pool.query(
-    `SELECT o.id, o.customer_id, o.staff_id,
-            o.recipient_name, o.recipient_phone, o.order_date,
-            o.total_amount, o.shipping_address, o.payment_method, o.note, o.status,
-            i.id AS invoice_id, i.invoice_code
-     FROM orders o
-     LEFT JOIN invoices i ON i.order_id = o.id
-     WHERE ${conditions.join(' AND ')}
-     ORDER BY o.order_date DESC, o.id DESC`,
-    params
-  );
+  const pagination = parsePaginationParams(req.query);
+  const whereSql = `WHERE ${conditions.join(' AND ')}`;
+  const limitSql = pagination.isPaginated ? 'LIMIT ? OFFSET ?' : '';
+  const queryParams = pagination.isPaginated
+    ? [...params, pagination.limit, pagination.offset]
+    : params;
+
+  const [[[countRow]], [orders]] = await Promise.all([
+    pool.query(`SELECT COUNT(*) AS total FROM orders o ${whereSql}`, params),
+    pool.query(
+      `SELECT o.id, o.customer_id, o.staff_id,
+              o.recipient_name, o.recipient_phone, o.order_date,
+              o.subtotal_amount, o.shipping_fee, o.discount_amount, o.voucher_code,
+              o.total_amount, o.shipping_address, o.payment_method, o.payment_status, o.note, o.status,
+              o.cancelled_by, cb.full_name AS cancelled_by_name, o.cancelled_at, o.cancel_reason,
+              i.id AS invoice_id, i.invoice_code
+       FROM orders o
+       LEFT JOIN users cb ON cb.id = o.cancelled_by
+       LEFT JOIN invoices i ON i.order_id = o.id
+       ${whereSql}
+       ORDER BY o.order_date DESC, o.id DESC
+       ${limitSql}`,
+      queryParams
+    ),
+  ]);
+
+  const paginationMeta = buildPaginationMeta(countRow.total, pagination);
 
   if (orders.length === 0) {
-    return sendSuccess(res, 200, 'Lấy lịch sử đơn hàng thành công', []);
+    return sendSuccess(res, 200, 'Lấy lịch sử đơn hàng thành công', [], {
+      pagination: paginationMeta,
+    });
   }
 
   // Lấy toàn bộ chi tiết sản phẩm của các đơn hàng chỉ bằng 1 câu truy vấn (tránh N+1 query)
@@ -308,6 +444,10 @@ const getMyOrders = asyncHandler(async (req, res) => {
     const totalQuantity = items.reduce((sum, item) => sum + item.quantity, 0);
     return {
       ...order,
+      subtotal_amount: Number(order.subtotal_amount),
+      shipping_fee: Number(order.shipping_fee),
+      discount_amount: Number(order.discount_amount),
+      voucher_code: order.voucher_code || null,
       total_amount: Number(order.total_amount),
       item_count: items.length,
       total_quantity: totalQuantity,
@@ -315,77 +455,92 @@ const getMyOrders = asyncHandler(async (req, res) => {
     };
   });
 
-  return sendSuccess(res, 200, 'Lấy lịch sử đơn hàng thành công', data);
+  return sendSuccess(res, 200, 'Lấy lịch sử đơn hàng thành công', data, {
+    pagination: paginationMeta,
+  });
 });
 
 /**
  * GET /api/orders/my-orders/:id — Chi tiết 1 đơn hàng thuộc sở hữu của khách hàng đang đăng nhập
  */
 const getMyOrderById = asyncHandler(async (req, res) => {
-  const orderId = Number(req.params.id);
-  if (!Number.isInteger(orderId) || orderId <= 0 || orderId > 2147483647) {
-    throw new AppError(404, 'NOT_FOUND', 'Không tìm thấy đơn hàng trong tài khoản của bạn.');
-  }
+  const orderId = parseStrictPositiveId(
+    req.params.id,
+    'Không tìm thấy đơn hàng trong tài khoản của bạn.'
+  );
 
   // Ràng buộc trực tiếp o.customer_id = req.user.id chống IDOR và chống dò tồn tại mã đơn của khách khác
-  const [orderRows] = await pool.query(
-    `SELECT o.*, s.full_name AS staff_name
-     FROM orders o
-     LEFT JOIN users s ON s.id = o.staff_id
-     WHERE o.id = ? AND o.customer_id = ?
-     LIMIT 1`,
-    [orderId, req.user.id]
-  );
-
-  if (orderRows.length === 0) {
+  const detail = await fetchMyOrderDetail(orderId, req.user.id);
+  if (!detail) {
     throw new AppError(404, 'NOT_FOUND', 'Không tìm thấy đơn hàng trong tài khoản của bạn.');
   }
 
-  const order = orderRows[0];
+  return sendSuccess(res, 200, 'Lấy chi tiết đơn hàng thành công', detail);
+});
 
-  const [itemRows] = await pool.query(
-    `SELECT od.id, od.product_id,
-            p.name AS product_name, b.name AS brand_name, p.volume, p.image_url,
-            od.quantity, od.unit_price, od.subtotal
-     FROM order_details od
-     INNER JOIN products p ON p.id = od.product_id
-     INNER JOIN brands b ON b.id = p.brand_id
-     WHERE od.order_id = ?
-     ORDER BY od.id ASC`,
-    [orderId]
+/**
+ * PATCH /api/orders/my-orders/:id/cancel — Khách hàng tự hủy đơn hàng đang chờ xác nhận (PENDING)
+ */
+const cancelMyOrder = asyncHandler(async (req, res) => {
+  const orderId = parseStrictPositiveId(
+    req.params.id,
+    'Không tìm thấy đơn hàng trong tài khoản của bạn.'
   );
 
-  const [invoiceRows] = await pool.query(
-    `SELECT id, invoice_code, order_id, issued_by, issued_date, total_amount, note
-     FROM invoices
-     WHERE order_id = ?
-     LIMIT 1`,
-    [orderId]
-  );
+  const trimmedReason = readOptionalString(req.body?.reason, 'Lý do hủy đơn', 500);
+  const cancelReason = trimmedReason || 'Khách hàng tự hủy đơn';
 
-  const invoice = invoiceRows[0]
-    ? {
-        ...invoiceRows[0],
-        total_amount: Number(invoiceRows[0].total_amount),
-      }
-    : null;
+  const connection = await pool.getConnection();
 
-  return sendSuccess(res, 200, 'Lấy chi tiết đơn hàng thành công', {
-    ...order,
-    total_amount: Number(order.total_amount),
-    invoice_code: invoice ? invoice.invoice_code : null,
-    invoice,
-    items: itemRows.map((row) => ({
-      ...row,
-      quantity: Number(row.quantity),
-      unit_price: Number(row.unit_price),
-      subtotal: Number(row.subtotal),
-    })),
-  });
+  try {
+    await connection.beginTransaction();
+
+    const [orderRows] = await connection.query(
+      'SELECT id, status, voucher_code FROM orders WHERE id = ? AND customer_id = ? FOR UPDATE',
+      [orderId, req.user.id]
+    );
+
+    if (orderRows.length === 0) {
+      throw new AppError(404, 'NOT_FOUND', 'Không tìm thấy đơn hàng trong tài khoản của bạn.');
+    }
+
+    if (orderRows[0].status !== 'PENDING') {
+      throw new AppError(
+        400,
+        'INVALID_ORDER_STATUS',
+        'Chỉ có thể tự hủy đơn hàng đang chờ xác nhận.'
+      );
+    }
+
+    await connection.query(
+      `UPDATE orders
+       SET status = 'CANCELLED', cancelled_by = ?, cancelled_at = NOW(), cancel_reason = ?
+       WHERE id = ?`,
+      [req.user.id, cancelReason, orderId]
+    );
+
+    if (orderRows[0].voucher_code) {
+      await connection.query(
+        'UPDATE vouchers SET used_count = GREATEST(0, used_count - 1) WHERE code = ?',
+        [orderRows[0].voucher_code]
+      );
+    }
+
+    const updatedOrder = await fetchMyOrderDetail(orderId, req.user.id, connection);
+    await connection.commit();
+
+    return sendSuccess(res, 200, 'Đã hủy đơn hàng thành công.', updatedOrder);
+  } catch (error) {
+    await safeRollback(connection);
+    throw error;
+  } finally {
+    connection.release();
+  }
 });
 
 module.exports = {
   createOrder,
   getMyOrders,
   getMyOrderById,
+  cancelMyOrder,
 };

@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   ArrowLeft,
   BadgeCheck,
+  Ban,
   Calendar,
   Check,
   ChevronRight,
@@ -10,39 +11,68 @@ import {
   CreditCard,
   FileCheck2,
   FileText,
+  Loader2,
   MapPin,
   Package,
   Phone,
   Receipt,
   RefreshCw,
+  RotateCcw,
   ShoppingBag,
   Sparkles,
+  Truck,
   User,
   XCircle,
 } from 'lucide-react';
 import { Link, useLocation, useParams } from 'react-router-dom';
 import { customerApi, getApiErrorMessage, isCanceledRequest } from '../../api/clients';
 import { ProductImage } from '../../components/common/ProductImage';
+import { CustomerCancelOrderModal } from '../../components/customer/CustomerCancelOrderModal';
+import { useCart } from '../../contexts/CartContext';
+import { useToast } from '../../contexts/ToastContext';
 import {
   formatCurrency,
   formatDateTime,
-  ORDER_STATUS_CONFIG,
+  getOrderStatusMeta,
+  getPaymentStatusMeta,
   PAYMENT_METHOD_LABELS,
 } from '../../utils/format';
+import { reorderOrderItems } from '../../utils/reorder';
+
+const FULFILLMENT_RANK = {
+  PENDING: 1,
+  APPROVED: 2,
+  SHIPPING: 3,
+  DELIVERED: 4,
+};
 
 export function OrderDetailPage() {
   const { id } = useParams();
   const location = useLocation();
   const justOrdered = Boolean(location.state?.justOrdered);
+  const { addToCart, getItemQuantity } = useCart();
+  const toast = useToast();
 
   const [order, setOrder] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [reloadTick, setReloadTick] = useState(0);
+  const [cancelModalOpen, setCancelModalOpen] = useState(false);
+  const [reordering, setReordering] = useState(false);
 
   const triggerReload = useCallback(() => {
     setReloadTick((prev) => prev + 1);
   }, []);
+
+  const handleReorder = async () => {
+    if (!order) return;
+    setReordering(true);
+    try {
+      await reorderOrderItems(order.items, { addToCart, getItemQuantity, toast });
+    } finally {
+      setReordering(false);
+    }
+  };
 
   useEffect(() => {
     const controller = new AbortController();
@@ -103,10 +133,14 @@ export function OrderDetailPage() {
     );
   }
 
-  const statusInfo = ORDER_STATUS_CONFIG[order.status] || ORDER_STATUS_CONFIG.PENDING;
+  const statusInfo = getOrderStatusMeta(order.status);
+  const paymentStatusInfo = getPaymentStatusMeta(order.payment_status);
   const orderItems = Array.isArray(order.items) ? order.items : [];
   const invoiceCode = order.invoice_code || order.invoice?.invoice_code || null;
-  const isApproved = order.status === 'APPROVED';
+  const rank = FULFILLMENT_RANK[order.status] || 1;
+  const isApprovedOrBeyond = rank >= 2;
+  const isShippingOrBeyond = rank >= 3;
+  const isDelivered = rank >= 4;
   const isCancelled = order.status === 'CANCELLED';
 
   return (
@@ -133,7 +167,7 @@ export function OrderDetailPage() {
 
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div>
-              <div className="flex flex-wrap items-center gap-3">
+              <div className="flex flex-wrap items-center gap-2.5">
                 <h1 className="font-serif text-2xl sm:text-3xl font-bold text-stone-950">
                   Đơn Hàng #{String(order.id).padStart(4, '0')}
                 </h1>
@@ -141,7 +175,13 @@ export function OrderDetailPage() {
                   className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1 text-xs font-bold ${statusInfo.badgeClass}`}
                 >
                   <span className={`h-2 w-2 rounded-full ${statusInfo.dotClass}`} />
-                  <span>{isApproved ? 'Đã duyệt & Xuất hóa đơn' : statusInfo.label}</span>
+                  <span>{statusInfo.label}</span>
+                </span>
+                <span
+                  className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold ${paymentStatusInfo.badgeClass}`}
+                >
+                  <span className={`h-1.5 w-1.5 rounded-full ${paymentStatusInfo.dotClass}`} />
+                  <span>{paymentStatusInfo.label}</span>
                 </span>
               </div>
               <p className="mt-1.5 text-xs sm:text-sm text-stone-500 flex items-center gap-1.5">
@@ -150,14 +190,43 @@ export function OrderDetailPage() {
               </p>
             </div>
 
-            <button
-              type="button"
-              onClick={triggerReload}
-              className="inline-flex items-center gap-1.5 rounded-full border border-stone-200 bg-white px-4 py-2 text-xs font-bold text-stone-700 shadow-sm hover:border-stone-900 hover:text-stone-950 transition-colors"
-            >
-              <RefreshCw className="h-3.5 w-3.5" />
-              <span>Làm mới</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              {order.status === 'PENDING' && (
+                <button
+                  type="button"
+                  onClick={() => setCancelModalOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-rose-200 bg-white px-4 py-2 text-xs font-bold text-rose-600 shadow-sm hover:border-rose-300 hover:bg-rose-50 transition-colors"
+                >
+                  <Ban className="h-3.5 w-3.5" />
+                  <span>Hủy đơn hàng</span>
+                </button>
+              )}
+
+              {orderItems.length > 0 && (
+                <button
+                  type="button"
+                  disabled={reordering}
+                  onClick={handleReorder}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-lumiere-700 px-4 py-2 text-xs font-bold text-white shadow-sm hover:bg-lumiere-800 disabled:opacity-60 transition-colors"
+                >
+                  {reordering ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <RotateCcw className="h-3.5 w-3.5" />
+                  )}
+                  <span>Mua lại</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={triggerReload}
+                className="inline-flex items-center gap-1.5 rounded-full border border-stone-200 bg-white px-4 py-2 text-xs font-bold text-stone-700 shadow-sm hover:border-stone-900 hover:text-stone-950 transition-colors"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                <span>Làm mới</span>
+              </button>
+            </div>
           </div>
         </div>
       </div>
@@ -212,9 +281,14 @@ export function OrderDetailPage() {
                 <h3 className="text-sm sm:text-base font-bold text-rose-900">
                   Đơn đặt hàng đã được hủy
                 </h3>
+                {order.cancel_reason && (
+                  <p className="mt-1 text-xs sm:text-sm font-medium text-rose-800">
+                    Lý do hủy: {order.cancel_reason}
+                  </p>
+                )}
                 <p className="mt-1 text-xs sm:text-sm leading-relaxed text-rose-700">
-                  Đơn hàng hiện ở trạng thái Đã hủy. Nếu cần tư vấn đặt lại sản phẩm hoặc hỗ trợ
-                  thêm về chu trình chăm sóc da, quý khách vui lòng liên hệ Hotline 1900 6886.
+                  Bạn có thể bấm nút <strong>Mua lại</strong> ở góc trên để thêm nhanh các sản phẩm
+                  còn hàng vào giỏ, hoặc liên hệ Hotline 1900 6886 để được hỗ trợ.
                 </p>
               </div>
             </div>
@@ -223,16 +297,22 @@ export function OrderDetailPage() {
               {/* Connecting Track Line on Desktop */}
               <div
                 aria-hidden="true"
-                className="hidden md:block absolute top-6 left-[16%] right-[16%] h-0.5 bg-stone-200"
+                className="hidden md:block absolute top-6 left-[12%] right-[12%] h-0.5 bg-stone-200"
               >
                 <div
                   className={`h-full transition-all duration-500 ${
-                    isApproved ? 'w-full bg-emerald-600' : 'w-1/2 bg-amber-400'
+                    isDelivered
+                      ? 'w-full bg-teal-600'
+                      : isShippingOrBeyond
+                        ? 'w-2/3 bg-sky-500'
+                        : isApprovedOrBeyond
+                          ? 'w-1/3 bg-emerald-600'
+                          : 'w-[10%] bg-amber-400'
                   }`}
                 />
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-6 relative">
+              <div className="grid grid-cols-1 md:grid-cols-4 gap-6 relative">
                 {/* Step 1: Đặt hàng thành công */}
                 <div className="flex md:flex-col md:items-center md:text-center gap-4 md:gap-3">
                   <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-emerald-600 text-white shadow-md shadow-emerald-600/20 ring-4 ring-white">
@@ -242,71 +322,107 @@ export function OrderDetailPage() {
                     <span className="text-[11px] font-bold uppercase tracking-widest text-emerald-700">
                       Bước 01 • Hoàn tất
                     </span>
-                    <p className="mt-0.5 text-sm sm:text-base font-bold text-stone-950">
-                      Đặt hàng thành công
-                    </p>
+                    <p className="mt-0.5 text-sm font-bold text-stone-950">Đặt hàng thành công</p>
                     <p className="mt-0.5 text-xs text-stone-500">
                       {formatDateTime(order.order_date)}
                     </p>
                   </div>
                 </div>
 
-                {/* Step 2: Đang chờ xác nhận / Đã xác nhận */}
+                {/* Step 2: Đã duyệt & Xuất hóa đơn */}
                 <div className="flex md:flex-col md:items-center md:text-center gap-4 md:gap-3">
                   <div
                     className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-full ring-4 ring-white transition-all ${
-                      isApproved
+                      isApprovedOrBeyond
                         ? 'bg-emerald-600 text-white shadow-md shadow-emerald-600/20'
                         : 'bg-amber-100 text-amber-700 border-2 border-amber-400 shadow-sm'
                     }`}
                   >
-                    {isApproved ? <Check className="h-5 w-5" /> : <Clock className="h-5 w-5" />}
+                    {isApprovedOrBeyond ? (
+                      <FileCheck2 className="h-5 w-5" />
+                    ) : (
+                      <Clock className="h-5 w-5" />
+                    )}
                   </div>
                   <div>
                     <span
                       className={`text-[11px] font-bold uppercase tracking-widest ${
-                        isApproved ? 'text-emerald-700' : 'text-amber-700'
+                        isApprovedOrBeyond ? 'text-emerald-700' : 'text-amber-700'
                       }`}
                     >
-                      {isApproved ? 'Bước 02 • Đã xác nhận' : 'Bước 02 • Đang thực hiện'}
+                      {isApprovedOrBeyond ? 'Bước 02 • Đã duyệt' : 'Bước 02 • Chờ xác nhận'}
                     </span>
-                    <p className="mt-0.5 text-sm sm:text-base font-bold text-stone-950">
-                      {isApproved ? 'Đã xác nhận đơn hàng' : 'Đang chờ xác nhận'}
-                    </p>
-                    <p className="mt-0.5 text-xs text-stone-500">
-                      {isApproved
-                        ? `Phụ trách: ${order.staff_name || 'Chuyên viên Lumière'}`
-                        : 'Chuyên viên đang chuẩn bị kiện hàng'}
-                    </p>
-                  </div>
-                </div>
-
-                {/* Step 3: Đã duyệt & Xuất hóa đơn */}
-                <div className="flex md:flex-col md:items-center md:text-center gap-4 md:gap-3">
-                  <div
-                    className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-full ring-4 ring-white transition-all ${
-                      invoiceCode || isApproved
-                        ? 'bg-lumiere-700 text-white shadow-md shadow-lumiere-700/25'
-                        : 'bg-stone-100 text-stone-400 border border-stone-200'
-                    }`}
-                  >
-                    <FileCheck2 className="h-5 w-5" />
-                  </div>
-                  <div>
-                    <span
-                      className={`text-[11px] font-bold uppercase tracking-widest ${
-                        invoiceCode || isApproved ? 'text-lumiere-700' : 'text-stone-400'
-                      }`}
-                    >
-                      {invoiceCode || isApproved ? 'Bước 03 • Đã phát hành' : 'Bước 03 • Tiếp theo'}
-                    </span>
-                    <p className="mt-0.5 text-sm sm:text-base font-bold text-stone-950">
-                      Đã duyệt &amp; Xuất hóa đơn
+                    <p className="mt-0.5 text-sm font-bold text-stone-950">
+                      {isApprovedOrBeyond ? 'Đã duyệt & Xuất HĐ' : 'Đang chờ xác nhận'}
                     </p>
                     <p className="mt-0.5 text-xs text-stone-500">
                       {invoiceCode
                         ? `Mã HĐ: ${invoiceCode}`
-                        : 'Phát hành ngay sau khi xác nhận đơn'}
+                        : isApprovedOrBeyond
+                          ? `Phụ trách: ${order.staff_name || 'Lumière'}`
+                          : 'Chuyên viên đang kiểm tra kho'}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Step 3: Đang giao hàng */}
+                <div className="flex md:flex-col md:items-center md:text-center gap-4 md:gap-3">
+                  <div
+                    className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-full ring-4 ring-white transition-all ${
+                      isDelivered
+                        ? 'bg-emerald-600 text-white shadow-md shadow-emerald-600/20'
+                        : isShippingOrBeyond
+                          ? 'bg-sky-600 text-white shadow-md shadow-sky-600/25'
+                          : 'bg-stone-100 text-stone-400 border border-stone-200'
+                    }`}
+                  >
+                    <Truck className="h-5 w-5" />
+                  </div>
+                  <div>
+                    <span
+                      className={`text-[11px] font-bold uppercase tracking-widest ${
+                        isShippingOrBeyond ? 'text-sky-700' : 'text-stone-400'
+                      }`}
+                    >
+                      {isDelivered
+                        ? 'Bước 03 • Hoàn tất'
+                        : isShippingOrBeyond
+                          ? 'Bước 03 • Đang vận chuyển'
+                          : 'Bước 03 • Tiếp theo'}
+                    </span>
+                    <p className="mt-0.5 text-sm font-bold text-stone-950">Đang giao hàng</p>
+                    <p className="mt-0.5 text-xs text-stone-500">
+                      {isShippingOrBeyond
+                        ? 'Đơn vị vận chuyển đang giao tới bạn'
+                        : 'Chờ bàn giao vận chuyển'}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Step 4: Đã giao hàng */}
+                <div className="flex md:flex-col md:items-center md:text-center gap-4 md:gap-3">
+                  <div
+                    className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-full ring-4 ring-white transition-all ${
+                      isDelivered
+                        ? 'bg-teal-600 text-white shadow-md shadow-teal-600/25'
+                        : 'bg-stone-100 text-stone-400 border border-stone-200'
+                    }`}
+                  >
+                    <BadgeCheck className="h-5 w-5" />
+                  </div>
+                  <div>
+                    <span
+                      className={`text-[11px] font-bold uppercase tracking-widest ${
+                        isDelivered ? 'text-teal-700' : 'text-stone-400'
+                      }`}
+                    >
+                      {isDelivered ? 'Bước 04 • Thành công' : 'Bước 04 • Cuối cùng'}
+                    </span>
+                    <p className="mt-0.5 text-sm font-bold text-stone-950">Đã giao hàng</p>
+                    <p className="mt-0.5 text-xs text-stone-500">
+                      {isDelivered
+                        ? 'Giao hàng thành công'
+                        : 'Hoàn tất khi khách nhận hàng'}
                     </p>
                   </div>
                 </div>
@@ -400,10 +516,18 @@ export function OrderDetailPage() {
               <li className="flex items-start gap-3">
                 <CreditCard className="h-4 w-4 text-lumiere-700 shrink-0 mt-0.5" />
                 <div>
-                  <span className="block text-xs text-stone-400">Hình thức thanh toán</span>
-                  <span className="font-bold text-stone-900">
-                    {PAYMENT_METHOD_LABELS[order.payment_method] || order.payment_method}
-                  </span>
+                  <span className="block text-xs text-stone-400">Hình thức &amp; trạng thái thanh toán</span>
+                  <div className="mt-0.5 flex flex-wrap items-center gap-2">
+                    <span className="font-bold text-stone-900">
+                      {PAYMENT_METHOD_LABELS[order.payment_method] || order.payment_method}
+                    </span>
+                    <span
+                      className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${paymentStatusInfo.badgeClass}`}
+                    >
+                      <span className={`h-1.5 w-1.5 rounded-full ${paymentStatusInfo.dotClass}`} />
+                      {paymentStatusInfo.label}
+                    </span>
+                  </div>
                 </div>
               </li>
 
@@ -471,24 +595,50 @@ export function OrderDetailPage() {
             </div>
 
             {/* Order Totals */}
-            <div className="border-t border-stone-100 pt-4 space-y-2.5 text-sm">
-              <div className="flex items-center justify-between text-stone-600">
-                <span>Tạm tính tiền mỹ phẩm</span>
-                <span className="font-bold text-stone-900">
-                  {formatCurrency(order.total_amount)}
-                </span>
-              </div>
-              <div className="flex items-center justify-between text-stone-600">
-                <span>Phí vận chuyển tiêu chuẩn</span>
-                <span className="font-bold text-emerald-700">Miễn phí (0 ₫)</span>
-              </div>
-              <div className="flex items-baseline justify-between border-t border-stone-100 pt-3.5">
-                <span className="text-base font-bold text-stone-950">Tổng thanh toán</span>
-                <span className="text-2xl font-extrabold text-lumiere-700">
-                  {formatCurrency(order.total_amount)}
-                </span>
-              </div>
-            </div>
+            {(() => {
+              const subtotalAmt = Number(order.subtotal_amount ?? order.total_amount ?? 0);
+              const shippingFee = Number(order.shipping_fee ?? 0);
+              const discountAmt = Number(order.discount_amount ?? 0);
+              return (
+                <div className="border-t border-stone-100 pt-4 space-y-2.5 text-sm">
+                  <div className="flex items-center justify-between text-stone-600">
+                    <span>Tạm tính tiền mỹ phẩm</span>
+                    <span className="font-bold text-stone-900">
+                      {formatCurrency(subtotalAmt)}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between text-stone-600">
+                    <span>Phí vận chuyển tiêu chuẩn</span>
+                    {shippingFee > 0 ? (
+                      <span className="font-bold text-stone-900">
+                        {formatCurrency(shippingFee)}
+                      </span>
+                    ) : (
+                      <span className="font-bold text-emerald-700">Miễn phí (0 ₫)</span>
+                    )}
+                  </div>
+                  {discountAmt > 0 && (
+                    <div className="flex items-center justify-between text-emerald-700">
+                      <span>
+                        Giảm giá{' '}
+                        {order.voucher_code && (
+                          <span className="font-mono text-xs font-bold">
+                            ({order.voucher_code})
+                          </span>
+                        )}
+                      </span>
+                      <span className="font-bold">-{formatCurrency(discountAmt)}</span>
+                    </div>
+                  )}
+                  <div className="flex items-baseline justify-between border-t border-stone-100 pt-3.5">
+                    <span className="text-base font-bold text-stone-950">Tổng thanh toán</span>
+                    <span className="text-2xl font-extrabold text-lumiere-700">
+                      {formatCurrency(order.total_amount)}
+                    </span>
+                  </div>
+                </div>
+              );
+            })()}
           </div>
         </div>
 
@@ -511,6 +661,14 @@ export function OrderDetailPage() {
           </Link>
         </div>
       </div>
+
+      {/* Modal Khách hàng tự hủy đơn PENDING */}
+      <CustomerCancelOrderModal
+        isOpen={cancelModalOpen}
+        onClose={() => setCancelModalOpen(false)}
+        order={order}
+        onCancelled={triggerReload}
+      />
     </div>
   );
 }

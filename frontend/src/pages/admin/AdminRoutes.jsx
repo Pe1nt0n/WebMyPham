@@ -1,6 +1,7 @@
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { RequireAdmin } from '../../components/common';
 import { AdminLayout } from '../../components/admin/AdminLayout';
+import { AdminAuditLogsPage } from './AdminAuditLogsPage';
 import { AdminLoginPage } from './AdminLoginPage';
 import { AdminRolesPage } from './AdminRolesPage';
 import { AdminSystemHealthPage } from './AdminSystemHealthPage';
@@ -29,6 +30,7 @@ export function AdminRoutes() {
         <Route path="users" element={<AdminUsersPage />} />
         <Route path="roles" element={<AdminRolesPage />} />
         <Route path="system" element={<AdminSystemHealthPage />} />
+        <Route path="audit-logs" element={<AdminAuditLogsPage />} />
       </Route>
 
       {/* Điều hướng mặc định mọi route con không khớp về /admin/users */}

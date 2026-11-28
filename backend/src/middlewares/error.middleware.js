@@ -34,7 +34,7 @@ function globalErrorHandler(err, _req, res, _next) {
       res,
       413,
       'PAYLOAD_TOO_LARGE',
-      'Dữ liệu gửi lên vượt quá dung lượng cho phép của máy chủ (tối đa 100KB).'
+      'Dữ liệu gửi lên vượt quá dung lượng cho phép của máy chủ.'
     );
   }
 

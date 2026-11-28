@@ -9,6 +9,9 @@ const { sendSuccess } = require('../utils/response');
 const {
   parseFiniteNumber,
   parseBoundedInt,
+  parseStrictPositiveId,
+  parsePaginationParams,
+  buildPaginationMeta,
   escapeLikeKeyword,
 } = require('../utils/validators');
 
@@ -40,12 +43,12 @@ const getCategories = asyncHandler(async (_req, res) => {
  */
 const getBrands = asyncHandler(async (_req, res) => {
   const [rows] = await pool.query(
-    `SELECT b.id, b.name, b.origin,
+    `SELECT b.id, b.name, b.origin, b.description,
             COUNT(p.id) AS product_count,
             GROUP_CONCAT(DISTINCT p.category_id) AS category_ids
      FROM brands b
      LEFT JOIN products p ON p.brand_id = b.id AND p.status = 'ACTIVE'
-     GROUP BY b.id, b.name, b.origin
+     GROUP BY b.id, b.name, b.origin, b.description
      ORDER BY b.id ASC`
   );
 
@@ -161,49 +164,84 @@ const getProducts = asyncHandler(async (req, res) => {
     orderByClause = 'p.price DESC, p.id DESC';
   }
 
+  const pagination = parsePaginationParams(req.query);
   const whereSql = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+  const limitSql = pagination.isPaginated ? 'LIMIT ? OFFSET ?' : '';
+  const queryParams = pagination.isPaginated
+    ? [...params, pagination.limit, pagination.offset]
+    : params;
 
-  const [rows] = await pool.query(
-    `SELECT p.id, p.name,
-            p.category_id, c.name AS category_name,
-            p.brand_id, b.name AS brand_name, b.origin AS brand_origin,
-            p.price, p.stock_quantity, p.volume, p.skin_type,
-            p.description, p.image_url, p.status, p.created_at
-     FROM products p
-     INNER JOIN categories c ON c.id = p.category_id
-     INNER JOIN brands b ON b.id = p.brand_id
-     ${whereSql}
-     ORDER BY ${orderByClause}`,
-    params
-  );
+  const [[[countRow]], [rows]] = await Promise.all([
+    pool.query(
+      `SELECT COUNT(*) AS total
+       FROM products p
+       INNER JOIN categories c ON c.id = p.category_id
+       INNER JOIN brands b ON b.id = p.brand_id
+       ${whereSql}`,
+      params
+    ),
+    pool.query(
+      `SELECT p.id, p.name,
+              p.category_id, c.name AS category_name,
+              p.brand_id, b.name AS brand_name, b.origin AS brand_origin,
+              p.price, p.stock_quantity, p.volume, p.skin_type,
+              p.description, p.image_url, p.status, p.version, p.created_at,
+              COALESCE(rev.avg_rating, 0) AS avg_rating,
+              COALESCE(rev.review_count, 0) AS review_count
+       FROM products p
+       INNER JOIN categories c ON c.id = p.category_id
+       INNER JOIN brands b ON b.id = p.brand_id
+       LEFT JOIN (
+         SELECT product_id, ROUND(AVG(rating), 1) AS avg_rating, COUNT(*) AS review_count
+         FROM product_reviews
+         GROUP BY product_id
+       ) rev ON rev.product_id = p.id
+       ${whereSql}
+       ORDER BY ${orderByClause}
+       ${limitSql}`,
+      queryParams
+    ),
+  ]);
 
   const data = rows.map((row) => ({
     ...row,
     price: Number(row.price),
     stock_quantity: Number(row.stock_quantity),
+    version: Number(row.version),
+    avg_rating: Number(row.avg_rating),
+    review_count: Number(row.review_count),
   }));
 
-  return sendSuccess(res, 200, 'Lấy danh sách sản phẩm thành công', data);
+  return sendSuccess(res, 200, 'Lấy danh sách sản phẩm thành công', data, {
+    pagination: buildPaginationMeta(countRow.total, pagination),
+  });
 });
 
 /**
  * GET /api/products/:id — Chi tiết 1 sản phẩm mỹ phẩm
  */
 const getProductById = asyncHandler(async (req, res) => {
-  const productId = Number(req.params.id);
-  if (!Number.isInteger(productId) || productId <= 0 || productId > 2147483647) {
-    throw new AppError(404, 'NOT_FOUND', 'Không tìm thấy sản phẩm theo mã yêu cầu.');
-  }
+  const productId = parseStrictPositiveId(
+    req.params.id,
+    'Không tìm thấy sản phẩm theo mã yêu cầu.'
+  );
 
   const [rows] = await pool.query(
     `SELECT p.id, p.name,
             p.category_id, c.name AS category_name,
             p.brand_id, b.name AS brand_name, b.origin AS brand_origin,
             p.price, p.stock_quantity, p.volume, p.skin_type,
-            p.description, p.image_url, p.status, p.created_at
+            p.description, p.image_url, p.status, p.version, p.created_at,
+            COALESCE(rev.avg_rating, 0) AS avg_rating,
+            COALESCE(rev.review_count, 0) AS review_count
      FROM products p
      INNER JOIN categories c ON c.id = p.category_id
      INNER JOIN brands b ON b.id = p.brand_id
+     LEFT JOIN (
+       SELECT product_id, ROUND(AVG(rating), 1) AS avg_rating, COUNT(*) AS review_count
+       FROM product_reviews
+       GROUP BY product_id
+     ) rev ON rev.product_id = p.id
      WHERE p.id = ?
      LIMIT 1`,
     [productId]
@@ -229,6 +267,9 @@ const getProductById = asyncHandler(async (req, res) => {
     ...product,
     price: Number(product.price),
     stock_quantity: Number(product.stock_quantity),
+    version: Number(product.version),
+    avg_rating: Number(product.avg_rating),
+    review_count: Number(product.review_count),
   });
 });
 

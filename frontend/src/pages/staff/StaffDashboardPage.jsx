@@ -7,9 +7,12 @@ import {
   CheckCircle2,
   Clock,
   DollarSign,
+  Download,
   Loader2,
+  PackageCheck,
   RefreshCw,
   TrendingUp,
+  Truck,
   XCircle,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
@@ -40,9 +43,11 @@ import {
   parseDDMMYYYYToISO,
 } from '../../utils/format';
 
+const CURRENT_YEAR = new Date().getFullYear();
+
 const QUICK_PRESETS = [
   { key: 'all', label: 'Toàn thời gian' },
-  { key: 'year_2026', label: 'Năm 2026' },
+  { key: 'current_year', label: `Năm ${CURRENT_YEAR}` },
   { key: 'last_3_months', label: '3 tháng gần nhất' },
   { key: 'this_month', label: 'Tháng này' },
 ];
@@ -83,17 +88,45 @@ function RevenueChartTooltip({ active, payload, label }) {
 export function StaffDashboardPage() {
   const toast = useToast();
 
-  const [activePreset, setActivePreset] = useState('year_2026');
-  const [fromVN, setFromVN] = useState('01/01/2026');
-  const [toVN, setToVN] = useState('31/12/2026');
-  const [appliedRange, setAppliedRange] = useState({
-    fromISO: '2026-01-01',
-    toISO: '2026-12-31',
+  const [activePreset, setActivePreset] = useState('current_year');
+  const [fromVN, setFromVN] = useState(() => getQuickDateRangeVN('current_year').fromVN);
+  const [toVN, setToVN] = useState(() => getQuickDateRangeVN('current_year').toVN);
+  const [appliedRange, setAppliedRange] = useState(() => {
+    const initial = getQuickDateRangeVN('current_year');
+    return { fromISO: initial.fromISO, toISO: initial.toISO };
   });
   const [groupBy, setGroupBy] = useState('month');
 
   const [report, setReport] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [exportingCsv, setExportingCsv] = useState(false);
+
+  const handleExportCsv = async () => {
+    setExportingCsv(true);
+    try {
+      const params = {};
+      if (appliedRange.fromISO) params.from = appliedRange.fromISO;
+      if (appliedRange.toISO) params.to = appliedRange.toISO;
+      const res = await staffApi.get('/staff/reports/export-csv', {
+        params,
+        responseType: 'blob',
+      });
+      const blob = new Blob([res.data], { type: 'text/csv;charset=utf-8;' });
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `lumiere-bao-cao-doanh-thu-${new Date().toISOString().slice(0, 10)}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.URL.revokeObjectURL(url);
+      toast.success('Đã xuất file báo cáo doanh thu (.csv) thành công.');
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, 'Không thể xuất file CSV báo cáo doanh thu.'));
+    } finally {
+      setExportingCsv(false);
+    }
+  };
 
   const fetchReport = useCallback(
     async (rangeISO, targetGroupBy, options = {}) => {
@@ -169,12 +202,90 @@ export function StaffDashboardPage() {
 
   const kpis = report?.kpis || {
     total_revenue: 0,
+    approved_orders: 0,
     approved_orders_count: 0,
+    confirmed_orders: 0,
+    confirmed_orders_count: 0,
+    shipping_orders: 0,
+    shipping_orders_count: 0,
+    delivered_orders: 0,
+    delivered_orders_count: 0,
     pending_orders_count: 0,
     cancelled_orders_count: 0,
     total_orders_count: 0,
     total_items_sold: 0,
   };
+
+  const shippingCount = Number(
+    kpis.shipping_orders ?? kpis.shipping_orders_count ?? 0
+  );
+  const deliveredCount = Number(
+    kpis.delivered_orders ?? kpis.delivered_orders_count ?? 0
+  );
+  const approvedCount = Number(
+    kpis.approved_orders !== undefined
+      ? kpis.approved_orders
+      : kpis.confirmed_orders_count === undefined &&
+          kpis.confirmed_orders === undefined
+        ? (kpis.approved_orders_count ?? 0)
+        : 0
+  );
+  const pendingCount = Number(
+    kpis.pending_orders ?? kpis.pending_orders_count ?? 0
+  );
+  const cancelledCount = Number(
+    kpis.cancelled_orders ?? kpis.cancelled_orders_count ?? 0
+  );
+  const fulfilledCount = Number(
+    kpis.confirmed_orders_count ??
+      kpis.confirmed_orders ??
+      kpis.fulfilled_orders_count ??
+      approvedCount + shippingCount + deliveredCount
+  );
+  const totalOrdersCount = Number(kpis.total_orders_count || 0);
+
+  const statusDistribution = [
+    {
+      key: 'PENDING',
+      label: 'Chờ xác nhận',
+      count: pendingCount,
+      barClass: 'bg-amber-400',
+      badgeClass: 'bg-amber-50 text-amber-700 border-amber-200',
+      icon: Clock,
+    },
+    {
+      key: 'APPROVED',
+      label: 'Đã duyệt & Xuất kho',
+      count: approvedCount,
+      barClass: 'bg-emerald-500',
+      badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+      icon: CheckCircle2,
+    },
+    {
+      key: 'SHIPPING',
+      label: 'Đang giao hàng',
+      count: shippingCount,
+      barClass: 'bg-sky-500',
+      badgeClass: 'bg-sky-50 text-sky-700 border-sky-200',
+      icon: Truck,
+    },
+    {
+      key: 'DELIVERED',
+      label: 'Đã giao hàng',
+      count: deliveredCount,
+      barClass: 'bg-teal-600',
+      badgeClass: 'bg-teal-50 text-teal-700 border-teal-200',
+      icon: PackageCheck,
+    },
+    {
+      key: 'CANCELLED',
+      label: 'Đã hủy',
+      count: cancelledCount,
+      barClass: 'bg-rose-500',
+      badgeClass: 'bg-rose-50 text-rose-700 border-rose-200',
+      icon: XCircle,
+    },
+  ];
 
   const chartData = Array.isArray(report?.revenue_chart)
     ? report.revenue_chart
@@ -228,6 +339,20 @@ export function StaffDashboardPage() {
                 Theo ngày
               </button>
             </div>
+
+            <button
+              type="button"
+              disabled={exportingCsv}
+              onClick={handleExportCsv}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-3.5 py-2 text-xs font-semibold text-white shadow-sm hover:bg-emerald-800 disabled:opacity-60 transition-colors"
+            >
+              {exportingCsv ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Download className="h-3.5 w-3.5" />
+              )}
+              <span>Xuất CSV</span>
+            </button>
 
             <button
               type="button"
@@ -330,7 +455,7 @@ export function StaffDashboardPage() {
           </p>
         </div>
 
-        {/* KPI 2: Đơn hàng đã duyệt & xuất kho */}
+        {/* KPI 2: Đơn hàng đã xuất kho & Giao nhận */}
         <Link
           to="/staff/orders?status=APPROVED"
           className="group rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm hover:border-emerald-300 hover:shadow transition-all"
@@ -338,12 +463,12 @@ export function StaffDashboardPage() {
           <div className="flex items-start justify-between">
             <div>
               <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                Đơn đã duyệt &amp; Xuất kho
+                Đơn xuất kho &amp; Giao nhận
               </p>
               <p className="mt-2 text-2xl sm:text-[26px] font-bold text-slate-900 tabular-nums">
-                {kpis.approved_orders_count}
+                {fulfilledCount}
                 <span className="ml-1.5 text-sm font-medium text-slate-400">
-                  / {kpis.total_orders_count} đơn
+                  / {totalOrdersCount} đơn
                 </span>
               </p>
             </div>
@@ -351,8 +476,10 @@ export function StaffDashboardPage() {
               <CheckCircle2 className="h-5 w-5" />
             </div>
           </div>
-          <p className="mt-3 pt-2.5 border-t border-slate-100 flex items-center justify-between text-xs text-emerald-700 font-semibold">
-            <span>Đã trừ kho &amp; phát hành hóa đơn</span>
+          <p className="mt-3 pt-2.5 border-t border-slate-100 flex items-center justify-between text-xs text-emerald-700 font-semibold tabular-nums">
+            <span>
+              Duyệt: {approvedCount} • Giao: {shippingCount} • Xong: {deliveredCount}
+            </span>
             <ArrowUpRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
           </p>
         </Link>
@@ -410,6 +537,77 @@ export function StaffDashboardPage() {
             <ArrowUpRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
           </p>
         </Link>
+      </section>
+
+      {/* Phân bổ Trạng thái Đơn hàng (5 trạng thái vận hành) */}
+      <section className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm sm:text-base font-bold text-slate-900">
+              Phân bổ Trạng thái Vận hành Đơn hàng
+            </h3>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Theo dõi tỷ trọng từng khâu từ tiếp nhận, xuất kho, đang vận chuyển đến hoàn tất giao hàng
+            </p>
+          </div>
+          <span className="text-xs font-semibold text-slate-500 tabular-nums">
+            Tổng cộng: <strong className="text-slate-900">{totalOrdersCount}</strong> đơn trong kỳ
+          </span>
+        </div>
+
+        {/* Thanh tỷ trọng tổng hợp */}
+        <div className="h-3 w-full overflow-hidden rounded-full bg-slate-100 flex">
+          {totalOrdersCount > 0 ? (
+            statusDistribution.map((item) => {
+              const pct = (item.count / totalOrdersCount) * 100;
+              if (pct <= 0) return null;
+              return (
+                <div
+                  key={item.key}
+                  style={{ width: `${pct}%` }}
+                  title={`${item.label}: ${item.count} đơn (${Math.round(pct)}%)`}
+                  className={`${item.barClass} transition-all duration-500 first:rounded-l-full last:rounded-r-full`}
+                />
+              );
+            })
+          ) : (
+            <div className="w-full bg-slate-200/70" />
+          )}
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+          {statusDistribution.map((item) => {
+            const Icon = item.icon;
+            const pct =
+              totalOrdersCount > 0
+                ? Math.round((item.count / totalOrdersCount) * 100)
+                : 0;
+            return (
+              <Link
+                key={item.key}
+                to={`/staff/orders?status=${item.key}`}
+                className="group rounded-xl border border-slate-200/80 bg-slate-50/50 p-3 hover:border-slate-300 hover:bg-white transition-all"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span
+                    className={`inline-flex h-7 w-7 items-center justify-center rounded-lg border ${item.badgeClass}`}
+                  >
+                    <Icon className="h-3.5 w-3.5" />
+                  </span>
+                  <span className="text-[11px] font-bold text-slate-400 tabular-nums">
+                    {pct}%
+                  </span>
+                </div>
+                <p className="mt-2 text-lg font-bold text-slate-900 tabular-nums">
+                  {item.count}
+                </p>
+                <p className="text-xs font-medium text-slate-600 truncate group-hover:text-slate-900">
+                  {item.label}
+                </p>
+              </Link>
+            );
+          })}
+        </div>
       </section>
 
       {/* Biểu đồ Doanh thu & Lượng đơn hàng (Recharts ComposedChart) */}

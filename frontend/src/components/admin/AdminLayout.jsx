@@ -9,6 +9,7 @@ import {
   LogOut,
   Menu,
   RefreshCw,
+  ScrollText,
   Server,
   ShieldCheck,
   Users,
@@ -39,6 +40,12 @@ const ADMIN_NAV_ITEMS = [
     subtitle: 'Độ tin cậy hạ tầng & bảo mật',
     icon: Activity,
   },
+  {
+    to: '/admin/audit-logs',
+    label: 'Nhật ký quản trị',
+    subtitle: 'Kiểm toán thao tác & truy vết',
+    icon: ScrollText,
+  },
 ];
 
 const PAGE_TITLES = {
@@ -56,6 +63,11 @@ const PAGE_TITLES = {
     title: 'Giám sát Dịch vụ Hệ thống & Bảo mật Quản trị',
     subtitle:
       'Theo dõi tình trạng hoạt động của dịch vụ ứng dụng, kết nối dữ liệu và thiết lập bảo mật cá nhân',
+  },
+  '/admin/audit-logs': {
+    title: 'Nhật ký Quản trị & Kiểm toán Hệ thống',
+    subtitle:
+      'Tra cứu lịch sử thao tác phân quyền, quản lý tài khoản và xử lý đơn hàng theo thời gian thực',
   },
 };
 

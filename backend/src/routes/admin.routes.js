@@ -14,5 +14,6 @@ router.put('/users/:id', adminUserController.updateUser);
 router.patch('/users/:id/role', adminUserController.changeUserRole);
 router.patch('/users/:id/status', adminUserController.changeUserStatus);
 router.delete('/users/:id', adminUserController.deleteUser);
+router.get('/audit-logs', adminUserController.getAuditLogs);
 
 module.exports = router;

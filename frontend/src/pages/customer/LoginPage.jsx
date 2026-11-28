@@ -195,12 +195,20 @@ export function LoginPage() {
               </div>
 
               <div>
-                <label
-                  htmlFor="customer-login-password"
-                  className="block text-xs font-bold uppercase tracking-wider text-stone-700 mb-2"
-                >
-                  Mật khẩu
-                </label>
+                <div className="flex items-center justify-between mb-2">
+                  <label
+                    htmlFor="customer-login-password"
+                    className="block text-xs font-bold uppercase tracking-wider text-stone-700"
+                  >
+                    Mật khẩu
+                  </label>
+                  <Link
+                    to="/forgot-password"
+                    className="text-xs font-semibold text-lumiere-700 hover:text-lumiere-900 hover:underline underline-offset-4"
+                  >
+                    Quên mật khẩu?
+                  </Link>
+                </div>
                 <div className="relative">
                   <Lock className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 h-4 w-4 text-stone-400" />
                   <input

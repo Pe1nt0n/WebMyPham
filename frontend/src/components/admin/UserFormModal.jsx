@@ -10,7 +10,7 @@ import {
   UserPlus,
   X,
 } from 'lucide-react';
-import { ROLE_CONFIG, USER_STATUS_CONFIG } from '../../utils/format';
+import { isValidPhone, ROLE_CONFIG, USER_STATUS_CONFIG } from '../../utils/format';
 import { useModalDialog } from '../../utils/useModalDialog';
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -154,6 +154,11 @@ export function UserFormModal({
 
     if (!trimmedEmail || !EMAIL_REGEX.test(trimmedEmail)) {
       setFormError('Vui lòng nhập địa chỉ Email hợp lệ.');
+      return;
+    }
+
+    if (trimmedPhone && !isValidPhone(trimmedPhone)) {
+      setFormError('Số điện thoại không hợp lệ (vui lòng nhập 8–15 chữ số).');
       return;
     }
 
@@ -477,7 +482,7 @@ export function UserFormModal({
                 return (
                   <label
                     key={roleItem.role_name}
-                    className={`relative flex cursor-pointer flex-col rounded-xl border p-3.5 transition-all ${
+                    className={`relative flex cursor-pointer flex-col rounded-xl border p-3.5 transition-all focus-within:ring-2 focus-within:ring-indigo-600 focus-within:ring-offset-1 ${
                       isEditingSelf ? 'cursor-not-allowed opacity-70' : ''
                     } ${
                       selected

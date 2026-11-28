@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
@@ -16,17 +16,27 @@ import {
   RotateCcw,
   ShieldCheck,
   ShoppingBag,
+  Tag,
+  Ticket,
+  Truck,
   User,
   Wallet,
   X,
 } from 'lucide-react';
 import { Link, Navigate, useNavigate } from 'react-router-dom';
-import { customerApi, getApiErrorMessage } from '../../api/clients';
+import { customerApi, getApiErrorMessage, isCanceledRequest, publicApi } from '../../api/clients';
 import { ProductImage } from '../../components/common/ProductImage';
 import { useCart } from '../../contexts/CartContext';
 import { useCustomerAuth } from '../../contexts/PortalAuthContext';
 import { useToast } from '../../contexts/ToastContext';
-import { formatCurrency, PAYMENT_METHOD_CONFIG } from '../../utils/format';
+import {
+  calculateShippingFee,
+  formatCurrency,
+  FREE_SHIPPING_THRESHOLD,
+  isValidPhone,
+  PAYMENT_METHOD_CONFIG,
+  STANDARD_SHIPPING_FEE,
+} from '../../utils/format';
 
 const PAYMENT_VISUALS = {
   COD: {
@@ -73,6 +83,118 @@ export function CheckoutPage() {
   });
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState('');
+
+  // Mã giảm giá (Voucher)
+  const [publicVouchers, setPublicVouchers] = useState([]);
+  const [voucherInput, setVoucherInput] = useState('');
+  const [appliedVoucher, setAppliedVoucher] = useState(null);
+  const [validatingVoucher, setValidatingVoucher] = useState(false);
+  const [voucherError, setVoucherError] = useState('');
+
+  // Tải danh sách mã giảm giá công khai
+  useEffect(() => {
+    const controller = new AbortController();
+    publicApi
+      .get('/vouchers/public', { signal: controller.signal })
+      .then((res) => {
+        const list = Array.isArray(res.data?.data) ? res.data.data : [];
+        setPublicVouchers(list);
+      })
+      .catch((err) => {
+        if (!isCanceledRequest(err)) {
+          setPublicVouchers([]);
+        }
+      });
+    return () => controller.abort();
+  }, []);
+
+  const handleApplyVoucher = useCallback(
+    async (rawCode) => {
+      const code = String(rawCode ?? voucherInput).trim().toUpperCase();
+      if (!code) {
+        setVoucherError('Vui lòng nhập mã giảm giá.');
+        return;
+      }
+
+      setValidatingVoucher(true);
+      setVoucherError('');
+      try {
+        const res = await publicApi.post('/vouchers/validate', {
+          code,
+          subtotal: totalAmount,
+        });
+        const data = res.data?.data || {};
+        setAppliedVoucher({
+          code: data.voucher?.code || code,
+          description: data.voucher?.description || '',
+          discount_amount: Number(data.discount_amount ?? 0),
+          shipping_fee: Number(data.shipping_fee ?? calculateShippingFee(totalAmount)),
+          total_amount: Number(data.total_amount ?? totalAmount),
+        });
+        setVoucherInput(data.voucher?.code || code);
+        toast.success(
+          `Đã áp dụng mã ${data.voucher?.code || code} (Giảm ${formatCurrency(
+            data.discount_amount ?? 0
+          )}).`,
+          { title: 'Áp dụng mã giảm giá thành công' }
+        );
+      } catch (err) {
+        const msg = getApiErrorMessage(err, 'Mã giảm giá không hợp lệ hoặc không đủ điều kiện.');
+        setAppliedVoucher(null);
+        setVoucherError(msg);
+      } finally {
+        setValidatingVoucher(false);
+      }
+    },
+    [voucherInput, totalAmount, toast]
+  );
+
+  const handleRemoveVoucher = () => {
+    setAppliedVoucher(null);
+    setVoucherInput('');
+    setVoucherError('');
+  };
+
+  // Tự động kiểm tra lại voucher nếu tạm tính thay đổi sau khi syncCart
+  useEffect(() => {
+    if (!appliedVoucher?.code || totalAmount <= 0) return;
+    let active = true;
+    publicApi
+      .post('/vouchers/validate', {
+        code: appliedVoucher.code,
+        subtotal: totalAmount,
+      })
+      .then((res) => {
+        if (!active) return;
+        const data = res.data?.data || {};
+        setAppliedVoucher((prev) =>
+          prev
+            ? {
+                ...prev,
+                discount_amount: Number(data.discount_amount ?? 0),
+                shipping_fee: Number(data.shipping_fee ?? calculateShippingFee(totalAmount)),
+                total_amount: Number(data.total_amount ?? totalAmount),
+              }
+            : null
+        );
+      })
+      .catch(() => {
+        if (!active) return;
+        setAppliedVoucher(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [totalAmount, appliedVoucher?.code]);
+
+  const shippingFee = calculateShippingFee(totalAmount);
+  const discountAmount = appliedVoucher ? Math.max(0, Number(appliedVoucher.discount_amount || 0)) : 0;
+  const finalTotal = Math.max(0, totalAmount + shippingFee - discountAmount);
+  const remainingForFreeship = Math.max(0, FREE_SHIPPING_THRESHOLD - totalAmount);
+  const freeshipProgress =
+    totalAmount <= 0
+      ? 0
+      : Math.min(100, Math.round((totalAmount / FREE_SHIPPING_THRESHOLD) * 100));
 
   // Đối chiếu giá bán & số lượng khả dụng mới nhất khi vào trang Thanh toán
   useEffect(() => {
@@ -124,7 +246,7 @@ export function CheckoutPage() {
       setSubmitError('Vui lòng nhập họ và tên người nhận hàng.');
       return;
     }
-    if (!recipientPhone || !/^[0-9+\s.-]{8,15}$/.test(recipientPhone)) {
+    if (!isValidPhone(recipientPhone)) {
       setSubmitError('Vui lòng nhập số điện thoại liên hệ hợp lệ (8–15 chữ số).');
       return;
     }
@@ -163,6 +285,7 @@ export function CheckoutPage() {
         shipping_address: shippingAddress,
         payment_method: form.payment_method,
         note: form.note.trim() || undefined,
+        voucher_code: appliedVoucher?.code || undefined,
         items: activeItems.map((item) => ({
           product_id: item.product_id,
           quantity: item.quantity,
@@ -249,7 +372,7 @@ export function CheckoutPage() {
                   <span>Giỏ hàng</span>
                 </Link>
               </li>
-              <span className="h-px w-5 sm:w-8 bg-stone-900" />
+              <li aria-hidden="true" className="h-px w-5 sm:w-8 bg-stone-900" />
               <li className="flex items-center gap-2 font-bold text-stone-950">
                 <span className="flex h-7 w-7 items-center justify-center rounded-full bg-stone-950 text-xs font-bold text-white shadow-sm">
                   2
@@ -257,7 +380,7 @@ export function CheckoutPage() {
                 <span className="hidden sm:inline">Thông tin giao nhận</span>
                 <span className="sm:hidden">Giao nhận</span>
               </li>
-              <span className="h-px w-5 sm:w-8 bg-stone-300" />
+              <li aria-hidden="true" className="h-px w-5 sm:w-8 bg-stone-300" />
               <li className="flex items-center gap-2 font-medium text-stone-400">
                 <span className="flex h-7 w-7 items-center justify-center rounded-full border border-stone-300 bg-white text-xs font-bold text-stone-400">
                   3
@@ -458,7 +581,7 @@ export function CheckoutPage() {
                   return (
                     <label
                       key={method.value}
-                      className={`relative flex cursor-pointer items-start gap-4 rounded-2xl border p-4 sm:p-5 transition-all ${
+                      className={`relative flex cursor-pointer items-start gap-4 rounded-2xl border p-4 sm:p-5 transition-all focus-within:ring-2 focus-within:ring-stone-950 focus-within:ring-offset-2 ${
                         isSelected
                           ? 'border-stone-950 bg-champagne-50/40 ring-1 ring-stone-950 shadow-sm'
                           : 'border-stone-200 bg-white hover:border-stone-400'
@@ -582,6 +705,136 @@ export function CheckoutPage() {
                 ))}
               </div>
 
+              {/* Freeship Progress Indicator */}
+              <div className="rounded-2xl border border-stone-200/80 bg-[#FAF8F5] px-3.5 py-3 space-y-2">
+                <div className="flex items-center gap-2 text-xs">
+                  <Truck className="h-4 w-4 text-lumiere-700 shrink-0" />
+                  {remainingForFreeship === 0 ? (
+                    <span className="font-semibold text-emerald-700">
+                      Đơn hàng đã đạt miễn phí vận chuyển!
+                    </span>
+                  ) : (
+                    <span className="text-stone-700">
+                      Mua thêm{' '}
+                      <strong className="text-lumiere-700">
+                        {formatCurrency(remainingForFreeship)}
+                      </strong>{' '}
+                      để được miễn phí vận chuyển {formatCurrency(STANDARD_SHIPPING_FEE)}
+                    </span>
+                  )}
+                </div>
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-stone-200/80">
+                  <div
+                    className={`h-full rounded-full transition-all duration-500 ${
+                      remainingForFreeship === 0 ? 'bg-emerald-600' : 'bg-lumiere-700'
+                    }`}
+                    style={{ width: `${freeshipProgress}%` }}
+                  />
+                </div>
+              </div>
+
+              {/* Mã giảm giá / Voucher */}
+              <div className="rounded-2xl border border-stone-200/80 bg-white p-3.5 space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-stone-700">
+                    <Ticket className="h-3.5 w-3.5 text-lumiere-700" />
+                    <span>Mã giảm giá</span>
+                  </span>
+                  {appliedVoucher && (
+                    <button
+                      type="button"
+                      onClick={handleRemoveVoucher}
+                      className="text-[11px] font-semibold text-rose-600 hover:underline"
+                    >
+                      Gỡ mã
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={voucherInput}
+                    onChange={(e) => {
+                      setVoucherInput(e.target.value.toUpperCase());
+                      if (voucherError) setVoucherError('');
+                    }}
+                    placeholder="Nhập mã (VD: LUMIERE10)"
+                    aria-label="Nhập mã giảm giá"
+                    className="flex-1 min-w-0 rounded-xl border border-stone-200 bg-stone-50/60 px-3 py-2 text-xs font-mono font-bold uppercase text-stone-900 placeholder:font-sans placeholder:font-normal placeholder:normal-case focus:border-stone-900 focus:bg-white focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    disabled={validatingVoucher || !voucherInput.trim()}
+                    onClick={() => handleApplyVoucher(voucherInput)}
+                    className="rounded-xl bg-stone-950 px-4 py-2 text-xs font-bold text-white hover:bg-lumiere-800 disabled:opacity-50 transition-colors shrink-0"
+                  >
+                    {validatingVoucher ? 'Đang kiểm tra...' : 'Áp dụng'}
+                  </button>
+                </div>
+
+                {voucherError && (
+                  <p className="text-[11px] font-medium text-rose-600 flex items-center gap-1">
+                    <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                    <span>{voucherError}</span>
+                  </p>
+                )}
+
+                {appliedVoucher && (
+                  <div className="flex items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50/80 px-3 py-2 text-xs text-emerald-900">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <Tag className="h-3.5 w-3.5 text-emerald-700 shrink-0" />
+                      <span className="font-mono font-bold">{appliedVoucher.code}</span>
+                      <span className="truncate text-emerald-700">
+                        (-{formatCurrency(discountAmount)})
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleRemoveVoucher}
+                      aria-label="Gỡ mã giảm giá"
+                      className="rounded-md p-0.5 text-emerald-700 hover:bg-emerald-100"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                )}
+
+                {publicVouchers.length > 0 && (
+                  <div className="space-y-1.5 pt-1">
+                    <p className="text-[11px] font-medium text-stone-500">
+                      Mã ưu đãi có sẵn (bấm để áp dụng nhanh):
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {publicVouchers.map((v) => {
+                        const isApplied = appliedVoucher?.code === v.code;
+                        const labelDiscount =
+                          v.discount_type === 'PERCENT'
+                            ? `Giảm ${Number(v.discount_value)}%`
+                            : `Giảm ${formatCurrency(v.discount_value)}`;
+                        return (
+                          <button
+                            key={v.id || v.code}
+                            type="button"
+                            disabled={validatingVoucher}
+                            onClick={() => handleApplyVoucher(v.code)}
+                            title={v.description || `${v.code} - ${labelDiscount}`}
+                            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-all ${
+                              isApplied
+                                ? 'border-emerald-600 bg-emerald-50 text-emerald-800'
+                                : 'border-dashed border-lumiere-300 bg-lumiere-50/50 text-lumiere-800 hover:border-lumiere-600 hover:bg-lumiere-50'
+                            }`}
+                          >
+                            <span className="font-mono font-bold">{v.code}</span>
+                            <span className="text-[10px] opacity-80">• {labelDiscount}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+
               {/* Complimentary Sample Perk */}
               <div className="flex items-center gap-2.5 rounded-2xl border border-champagne-200/80 bg-champagne-50/60 px-3.5 py-2.5 text-xs text-stone-700">
                 <Gift className="h-4 w-4 text-lumiere-700 shrink-0" />
@@ -593,18 +846,33 @@ export function CheckoutPage() {
               {/* Totals */}
               <div className="space-y-2.5 border-t border-stone-100 pt-4 text-sm">
                 <div className="flex items-center justify-between text-stone-600">
-                  <span>Tạm tính tiền hàng</span>
+                  <span>Tạm tính</span>
                   <span className="font-bold text-stone-900">{formatCurrency(totalAmount)}</span>
                 </div>
                 <div className="flex items-center justify-between text-stone-600">
-                  <span>Phí giao hàng toàn quốc</span>
-                  <span className="font-bold text-emerald-700">Miễn phí (0 ₫)</span>
+                  <span>Phí vận chuyển</span>
+                  {shippingFee === 0 ? (
+                    <span className="font-bold text-emerald-700">Miễn phí (0 ₫)</span>
+                  ) : (
+                    <span className="font-bold text-stone-900">{formatCurrency(shippingFee)}</span>
+                  )}
                 </div>
+                {discountAmount > 0 && (
+                  <div className="flex items-center justify-between text-emerald-700">
+                    <span>
+                      Giảm giá{' '}
+                      {appliedVoucher?.code && (
+                        <span className="font-mono text-xs font-bold">({appliedVoucher.code})</span>
+                      )}
+                    </span>
+                    <span className="font-bold">-{formatCurrency(discountAmount)}</span>
+                  </div>
+                )}
                 <div className="flex items-baseline justify-between border-t border-stone-100 pt-3.5">
                   <span className="text-base font-bold text-stone-950">Tổng thanh toán</span>
                   <div className="text-right">
                     <span className="block text-2xl font-extrabold text-lumiere-700">
-                      {formatCurrency(totalAmount)}
+                      {formatCurrency(finalTotal)}
                     </span>
                     <span className="text-[11px] text-stone-400">Đã bao gồm VAT</span>
                   </div>
@@ -629,7 +897,7 @@ export function CheckoutPage() {
                 ) : (
                   <>
                     <ShoppingBag className="h-5 w-5" />
-                    <span>Hoàn Tất Đặt Hàng ({formatCurrency(totalAmount)})</span>
+                    <span>Hoàn Tất Đặt Hàng ({formatCurrency(finalTotal)})</span>
                   </>
                 )}
               </button>

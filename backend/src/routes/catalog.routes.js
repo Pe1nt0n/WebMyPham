@@ -1,6 +1,7 @@
 const express = require('express');
 const catalogController = require('../controllers/catalog.controller');
-const { optionalAuth } = require('../middlewares/auth.middleware');
+const reviewController = require('../controllers/review.controller');
+const { optionalAuth, authenticate, authorizeRoles } = require('../middlewares/auth.middleware');
 
 const router = express.Router();
 
@@ -9,5 +10,14 @@ router.get('/categories', catalogController.getCategories);
 router.get('/brands', catalogController.getBrands);
 router.get('/products', optionalAuth, catalogController.getProducts);
 router.get('/products/:id', optionalAuth, catalogController.getProductById);
+
+// Đánh giá sản phẩm (Public đọc, CUSTOMER đã mua hàng DELIVERED được đánh giá)
+router.get('/products/:id/reviews', reviewController.getProductReviews);
+router.post(
+  '/products/:id/reviews',
+  authenticate,
+  authorizeRoles('CUSTOMER'),
+  reviewController.upsertProductReview
+);
 
 module.exports = router;

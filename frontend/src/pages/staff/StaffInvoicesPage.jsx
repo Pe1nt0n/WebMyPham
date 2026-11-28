@@ -15,6 +15,11 @@ import {
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { isCanceledRequest, staffApi } from '../../api/clients';
+import {
+  getRecentInvoiceDateShortcuts,
+  getStaffOrderStatusMeta,
+  getStaffPaymentStatusMeta,
+} from '../../components/staff/staffHelpers';
 import { VnDateInput } from '../../components/staff/VnDateInput';
 import { useToast } from '../../contexts/ToastContext';
 import {
@@ -27,12 +32,15 @@ import {
   PAYMENT_METHOD_CONFIG,
 } from '../../utils/format';
 
-const INVOICE_DATE_SHORTCUTS = [
-  { label: 'Tất cả chứng từ', fromVN: '', toVN: '' },
-  { label: 'Tháng 09/2026', fromVN: '01/09/2026', toVN: '30/09/2026' },
-  { label: 'Tháng 10/2026', fromVN: '01/10/2026', toVN: '31/10/2026' },
-  { label: 'Tháng 11/2026', fromVN: '01/11/2026', toVN: '30/11/2026' },
-  { label: 'Năm 2026', fromVN: '01/01/2026', toVN: '31/12/2026' },
+const INVOICE_DATE_SHORTCUTS = getRecentInvoiceDateShortcuts();
+
+const INVOICE_STATUS_FILTERS = [
+  { value: '', label: 'Tất cả' },
+  { value: 'ACTIVE', label: 'Còn hiệu lực' },
+  { value: 'APPROVED', label: 'Đã duyệt' },
+  { value: 'SHIPPING', label: 'Đang giao hàng' },
+  { value: 'DELIVERED', label: 'Đã giao hàng' },
+  { value: 'CANCELLED', label: 'Đã hủy' },
 ];
 
 export function StaffInvoicesPage() {
@@ -42,6 +50,7 @@ export function StaffInvoicesPage() {
   const [fromVN, setFromVN] = useState('');
   const [toVN, setToVN] = useState('');
   const [appliedDates, setAppliedDates] = useState({ fromISO: '', toISO: '' });
+  const [orderStatusFilter, setOrderStatusFilter] = useState('');
 
   const [searchInput, setSearchInput] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
@@ -65,6 +74,7 @@ export function StaffInvoicesPage() {
         if (appliedDates.fromISO) params.from_date = appliedDates.fromISO;
         if (appliedDates.toISO) params.to_date = appliedDates.toISO;
         if (debouncedSearch) params.search = debouncedSearch;
+        if (orderStatusFilter) params.order_status = orderStatusFilter;
 
         const res = await staffApi.get('/staff/invoices', { params, signal });
         setInvoices(Array.isArray(res.data?.data) ? res.data.data : []);
@@ -79,7 +89,7 @@ export function StaffInvoicesPage() {
         }
       }
     },
-    [appliedDates, debouncedSearch, toast]
+    [appliedDates, debouncedSearch, orderStatusFilter, toast]
   );
 
   useEffect(() => {
@@ -147,11 +157,12 @@ export function StaffInvoicesPage() {
     setToVN('');
     setSearchInput('');
     setDebouncedSearch('');
+    setOrderStatusFilter('');
     setAppliedDates({ fromISO: '', toISO: '' });
   };
 
   const validInvoices = invoices.filter(
-    (inv) => inv.order_status === 'APPROVED'
+    (inv) => inv.order_status !== 'CANCELLED'
   );
   const cancelledInvoicesCount = invoices.filter(
     (inv) => inv.order_status === 'CANCELLED'
@@ -234,6 +245,38 @@ export function StaffInvoicesPage() {
           </button>
         </div>
 
+        {/* Bộ lọc hiệu lực & trạng thái đơn hàng */}
+        <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3.5">
+          <span className="inline-flex items-center gap-1 text-xs font-medium text-slate-500 mr-1">
+            <Filter className="h-3.5 w-3.5 text-emerald-700" />
+            <span>Trạng thái đơn:</span>
+          </span>
+
+          {INVOICE_STATUS_FILTERS.map((item) => {
+            const active = orderStatusFilter === item.value;
+            return (
+              <button
+                key={item.value || 'ALL'}
+                type="button"
+                onClick={() => setOrderStatusFilter(item.value)}
+                className={`rounded-xl px-3 py-1.5 text-xs font-semibold transition-all ${
+                  active
+                    ? item.value === 'CANCELLED'
+                      ? 'bg-rose-600 text-white shadow-sm'
+                      : item.value === 'SHIPPING'
+                        ? 'bg-sky-600 text-white shadow-sm'
+                        : item.value === 'DELIVERED'
+                          ? 'bg-teal-600 text-white shadow-sm'
+                          : 'bg-emerald-700 text-white shadow-sm'
+                    : 'border border-slate-200/90 bg-slate-50/70 text-slate-700 hover:border-slate-300 hover:bg-slate-100/70'
+                }`}
+              >
+                {item.label}
+              </button>
+            );
+          })}
+        </div>
+
         {/* Form Lọc ngày & Tìm kiếm */}
         <form
           onSubmit={handleApplyDateRange}
@@ -291,6 +334,7 @@ export function StaffInvoicesPage() {
             {(fromVN ||
               toVN ||
               searchInput ||
+              orderStatusFilter ||
               appliedDates.fromISO ||
               appliedDates.toISO) && (
               <button
@@ -377,6 +421,12 @@ export function StaffInvoicesPage() {
                   const payMeta =
                     PAYMENT_METHOD_CONFIG[inv.payment_method] ||
                     PAYMENT_METHOD_CONFIG.COD;
+                  const orderStatusMeta = getStaffOrderStatusMeta(
+                    inv.order_status || 'APPROVED'
+                  );
+                  const paymentStatusMeta = getStaffPaymentStatusMeta(
+                    inv.payment_status
+                  );
 
                   return (
                     <tr
@@ -424,11 +474,21 @@ export function StaffInvoicesPage() {
                         <p className="font-semibold text-slate-800">
                           {inv.issued_by_name}
                         </p>
-                        <span
-                          className={`mt-0.5 inline-block rounded px-1.5 py-0.5 text-[10px] font-semibold ${payMeta.badgeClass}`}
-                        >
-                          {payMeta.shortLabel}
-                        </span>
+                        <div className="mt-0.5 flex flex-wrap items-center gap-1">
+                          <span
+                            className={`inline-block rounded px-1.5 py-0.5 text-[10px] font-semibold ${payMeta.badgeClass}`}
+                          >
+                            {payMeta.shortLabel}
+                          </span>
+                          <span
+                            className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-semibold ${paymentStatusMeta.badgeClass}`}
+                          >
+                            <span
+                              className={`h-1 w-1 rounded-full ${paymentStatusMeta.dotClass}`}
+                            />
+                            {paymentStatusMeta.label}
+                          </span>
+                        </div>
                       </td>
 
                       <td className="px-4 py-3.5 whitespace-nowrap text-xs font-medium text-slate-600 tabular-nums">
@@ -454,9 +514,11 @@ export function StaffInvoicesPage() {
                             <span>Đã hủy • Hoàn kho</span>
                           </span>
                         ) : (
-                          <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700">
+                          <span
+                            className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold ${orderStatusMeta.badgeClass}`}
+                          >
                             <CheckCircle2 className="h-3.5 w-3.5" />
-                            <span>Hợp lệ • Đã xuất kho</span>
+                            <span>{orderStatusMeta.label}</span>
                           </span>
                         )}
                       </td>

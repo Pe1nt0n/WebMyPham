@@ -4,6 +4,7 @@
  */
 const express = require('express');
 const cors = require('cors');
+const path = require('path');
 const { IS_PRODUCTION } = require('./config/env');
 const apiRoutes = require('./routes');
 const { notFoundHandler, globalErrorHandler } = require('./middlewares/error.middleware');
@@ -12,6 +13,22 @@ const app = express();
 
 // Ẩn thông tin nhận diện framework máy chủ
 app.disable('x-powered-by');
+
+// Cấu hình trust proxy để req.ip chính xác khi chạy sau reverse proxy (Nginx/Cloudflare/Load Balancer)
+if (process.env.TRUST_PROXY !== undefined && String(process.env.TRUST_PROXY).trim() !== '') {
+  const rawTrust = String(process.env.TRUST_PROXY).trim().toLowerCase();
+  if (rawTrust === 'true') {
+    app.set('trust proxy', true);
+  } else if (rawTrust === 'false') {
+    app.set('trust proxy', false);
+  } else if (/^\d+$/.test(rawTrust)) {
+    app.set('trust proxy', Number(rawTrust));
+  } else {
+    app.set('trust proxy', String(process.env.TRUST_PROXY).trim());
+  }
+} else if (IS_PRODUCTION) {
+  app.set('trust proxy', 1);
+}
 
 // 1. Cấu hình CORS an toàn: chỉ cho phép Origin hợp lệ thay vì phản chiếu tùy ý mọi tên miền lạ
 const configuredOrigins = (process.env.CORS_ORIGIN || '')
@@ -40,17 +57,33 @@ app.use(
   })
 );
 
-// 2. Thiết lập HTTP Security Headers & Header UTF-8 chuẩn cho toàn bộ phản hồi API
+// 2. Thiết lập HTTP Security Headers toàn cục
 app.use((_req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('X-XSS-Protection', '0');
+  next();
+});
+
+// 2b. Phục vụ tệp ảnh sản phẩm tải lên tĩnh tại /uploads (cho phép hiển thị cross-origin từ SPA frontend)
+app.use(
+  '/uploads',
+  (_req, res, next) => {
+    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+    next();
+  },
+  express.static(path.join(__dirname, '..', 'uploads'))
+);
+
+// 3. Header UTF-8 chuẩn cho toàn bộ phản hồi API & giải mã JSON/URL-encoded Request Body
+app.use('/api', (_req, res, next) => {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   next();
 });
 
-// 3. Middleware giải mã JSON & URL-encoded Request Body (giới hạn 100KB chống Payload DoS)
+// Cho phép payload base64 tối đa 5MB riêng cho route upload ảnh sản phẩm; các route khác giữ giới hạn 100KB chống Payload DoS
+app.use('/api/staff/uploads', express.json({ limit: '5mb' }));
 app.use(express.json({ limit: '100kb' }));
 app.use(express.urlencoded({ extended: true, limit: '100kb' }));
 

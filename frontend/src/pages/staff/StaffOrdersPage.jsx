@@ -4,19 +4,26 @@ import {
   CheckCircle2,
   ClipboardList,
   Clock,
+  Download,
   Eye,
   Filter,
   Loader2,
+  PackageCheck,
   Printer,
   RefreshCw,
   RotateCcw,
   Search,
+  Truck,
   XCircle,
 } from 'lucide-react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { isCanceledRequest, staffApi } from '../../api/clients';
 import { CancelOrderModal } from '../../components/staff/CancelOrderModal';
 import { OrderDetailModal } from '../../components/staff/OrderDetailModal';
+import {
+  getStaffOrderStatusMeta,
+  getStaffPaymentStatusMeta,
+} from '../../components/staff/staffHelpers';
 import { VnDateInput } from '../../components/staff/VnDateInput';
 import { useToast } from '../../contexts/ToastContext';
 import {
@@ -24,7 +31,6 @@ import {
   formatDateTime,
   getApiErrorMessage,
   isValidDDMMYYYY,
-  ORDER_STATUS_CONFIG,
   parseDDMMYYYYToISO,
   PAYMENT_METHOD_CONFIG,
 } from '../../utils/format';
@@ -33,14 +39,10 @@ const ORDER_TABS = [
   { value: '', label: 'Tất cả đơn hàng', icon: ClipboardList },
   { value: 'PENDING', label: 'Chờ xác nhận', icon: Clock },
   { value: 'APPROVED', label: 'Đã duyệt & Xuất kho', icon: CheckCircle2 },
+  { value: 'SHIPPING', label: 'Đang giao hàng', icon: Truck },
+  { value: 'DELIVERED', label: 'Đã giao hàng', icon: PackageCheck },
   { value: 'CANCELLED', label: 'Đã hủy', icon: XCircle },
 ];
-
-const COMMERCIAL_ORDER_LABELS = {
-  PENDING: 'Chờ xác nhận',
-  APPROVED: 'Đã duyệt & Xuất kho',
-  CANCELLED: 'Đã hủy',
-};
 
 export function StaffOrdersPage() {
   const toast = useToast();
@@ -61,6 +63,35 @@ export function StaffOrdersPage() {
 
   const [selectedOrderId, setSelectedOrderId] = useState(null);
   const [cancellingOrder, setCancellingOrder] = useState(null);
+  const [exportingCsv, setExportingCsv] = useState(false);
+
+  const handleExportOrdersCsv = async () => {
+    setExportingCsv(true);
+    try {
+      const params = {};
+      if (statusTab) params.status = statusTab;
+      if (appliedDates.fromISO) params.from = appliedDates.fromISO;
+      if (appliedDates.toISO) params.to = appliedDates.toISO;
+      const res = await staffApi.get('/staff/orders/export-csv', {
+        params,
+        responseType: 'blob',
+      });
+      const blob = new Blob([res.data], { type: 'text/csv;charset=utf-8;' });
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `lumiere-don-hang-${new Date().toISOString().slice(0, 10)}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.URL.revokeObjectURL(url);
+      toast.success('Đã xuất file danh sách đơn hàng (.csv) thành công.');
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, 'Không thể xuất file CSV đơn hàng.'));
+    } finally {
+      setExportingCsv(false);
+    }
+  };
 
   useEffect(() => {
     const queryStatus = searchParams.get('status') || '';
@@ -167,17 +198,33 @@ export function StaffOrdersPage() {
             </p>
           </div>
 
-          <button
-            type="button"
-            disabled={loading}
-            onClick={() => fetchOrders()}
-            className="inline-flex self-start sm:self-auto items-center gap-1.5 rounded-xl border border-slate-200/90 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 shadow-sm hover:bg-slate-50 transition-colors"
-          >
-            <RefreshCw
-              className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`}
-            />
-            <span>Làm mới danh sách</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+            <button
+              type="button"
+              disabled={exportingCsv}
+              onClick={handleExportOrdersCsv}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-3.5 py-2 text-xs font-semibold text-white shadow-sm hover:bg-emerald-800 disabled:opacity-60 transition-colors"
+            >
+              {exportingCsv ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Download className="h-3.5 w-3.5" />
+              )}
+              <span>Xuất CSV</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={loading}
+              onClick={() => fetchOrders()}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200/90 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 shadow-sm hover:bg-slate-50 transition-colors"
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`}
+              />
+              <span>Làm mới danh sách</span>
+            </button>
+          </div>
         </div>
 
         {/* Các Tab Trạng thái thương mại */}
@@ -194,9 +241,13 @@ export function StaffOrdersPage() {
                   active
                     ? tab.value === 'PENDING'
                       ? 'bg-amber-500 text-white shadow-sm'
-                      : tab.value === 'CANCELLED'
-                        ? 'bg-rose-600 text-white shadow-sm'
-                        : 'bg-emerald-700 text-white shadow-sm'
+                      : tab.value === 'SHIPPING'
+                        ? 'bg-sky-600 text-white shadow-sm'
+                        : tab.value === 'DELIVERED'
+                          ? 'bg-teal-600 text-white shadow-sm'
+                          : tab.value === 'CANCELLED'
+                            ? 'bg-rose-600 text-white shadow-sm'
+                            : 'bg-emerald-700 text-white shadow-sm'
                     : 'border border-slate-200/90 bg-slate-50/70 text-slate-600 hover:bg-slate-100'
                 }`}
               >
@@ -315,14 +366,20 @@ export function StaffOrdersPage() {
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {orders.map((order) => {
-                  const statusMeta =
-                    ORDER_STATUS_CONFIG[order.status] ||
-                    ORDER_STATUS_CONFIG.PENDING;
-                  const statusLabel =
-                    COMMERCIAL_ORDER_LABELS[order.status] || statusMeta.label;
+                  const statusMeta = getStaffOrderStatusMeta(order.status);
+                  const paymentStatusMeta = getStaffPaymentStatusMeta(
+                    order.payment_status
+                  );
                   const payMeta =
                     PAYMENT_METHOD_CONFIG[order.payment_method] ||
                     PAYMENT_METHOD_CONFIG.COD;
+                  const canPrintInvoice =
+                    ['APPROVED', 'SHIPPING', 'DELIVERED'].includes(
+                      order.status
+                    ) && Boolean(order.invoice_id);
+                  const canCancel = ['PENDING', 'APPROVED', 'SHIPPING'].includes(
+                    order.status
+                  );
 
                   return (
                     <tr
@@ -366,11 +423,21 @@ export function StaffOrdersPage() {
                         <p className="font-bold text-slate-900">
                           {formatCurrency(order.total_amount)}
                         </p>
-                        <span
-                          className={`mt-1 inline-block rounded-md px-2 py-0.5 text-[11px] font-semibold ${payMeta.badgeClass}`}
-                        >
-                          {payMeta.shortLabel}
-                        </span>
+                        <div className="mt-1 flex flex-wrap items-center justify-end gap-1">
+                          <span
+                            className={`inline-block rounded-md px-2 py-0.5 text-[11px] font-semibold ${payMeta.badgeClass}`}
+                          >
+                            {payMeta.shortLabel}
+                          </span>
+                          <span
+                            className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-semibold ${paymentStatusMeta.badgeClass}`}
+                          >
+                            <span
+                              className={`h-1.5 w-1.5 rounded-full ${paymentStatusMeta.dotClass}`}
+                            />
+                            {paymentStatusMeta.label}
+                          </span>
+                        </div>
                       </td>
 
                       <td className="px-4 py-3.5 text-center whitespace-nowrap">
@@ -380,7 +447,7 @@ export function StaffOrdersPage() {
                           <span
                             className={`h-1.5 w-1.5 rounded-full ${statusMeta.dotClass}`}
                           />
-                          {statusLabel}
+                          {statusMeta.label}
                         </span>
                       </td>
 
@@ -432,7 +499,7 @@ export function StaffOrdersPage() {
                             </button>
                           )}
 
-                          {order.status === 'APPROVED' && order.invoice_id && (
+                          {canPrintInvoice && (
                             <button
                               type="button"
                               onClick={() =>
@@ -448,16 +515,15 @@ export function StaffOrdersPage() {
                             </button>
                           )}
 
-                          {(order.status === 'PENDING' ||
-                            order.status === 'APPROVED') && (
+                          {canCancel && (
                             <button
                               type="button"
                               onClick={() => setCancellingOrder(order)}
                               className="inline-flex items-center gap-1 rounded-xl border border-rose-200/80 bg-white px-2.5 py-1.5 text-xs font-semibold text-rose-600 hover:bg-rose-50 transition-colors"
                               title={
-                                order.status === 'APPROVED'
-                                  ? 'Hủy đơn và hoàn nhập tồn kho'
-                                  : 'Hủy đơn chờ xác nhận'
+                                order.status === 'PENDING'
+                                  ? 'Hủy đơn chờ xác nhận'
+                                  : 'Hủy đơn và hoàn nhập tồn kho'
                               }
                             >
                               <Ban className="h-3.5 w-3.5" />

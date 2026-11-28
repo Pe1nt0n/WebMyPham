@@ -19,6 +19,7 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { getApiErrorMessage } from '../../api/clients';
 import { useCustomerAuth } from '../../contexts/PortalAuthContext';
 import { useToast } from '../../contexts/ToastContext';
+import { isValidPhone } from '../../utils/format';
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -100,7 +101,7 @@ export function RegisterPage() {
       setErrorMsg('Vui lòng nhập địa chỉ Email hợp lệ.');
       return;
     }
-    if (phone && !/^[0-9+\s.-]{8,15}$/.test(phone)) {
+    if (phone && !isValidPhone(phone)) {
       setErrorMsg('Số điện thoại không đúng định dạng (8–15 chữ số).');
       return;
     }

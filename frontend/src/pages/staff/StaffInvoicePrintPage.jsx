@@ -122,6 +122,16 @@ export function StaffInvoicePrintPage() {
     (sum, item) => sum + (Number(item.quantity) || 0),
     0
   );
+  const itemsSubtotal = items.reduce(
+    (sum, item) => sum + (Number(item.subtotal) || 0),
+    0
+  );
+  const subtotalAmount = Number(
+    invoice?.subtotal_amount ?? customer?.subtotal_amount ?? itemsSubtotal
+  );
+  const shippingFee = Number(invoice?.shipping_fee ?? customer?.shipping_fee ?? 0);
+  const discountAmount = Number(invoice?.discount_amount ?? customer?.discount_amount ?? 0);
+  const voucherCode = invoice?.voucher_code ?? customer?.voucher_code ?? null;
   const isOrderCancelled =
     customer?.order_status === 'CANCELLED' ||
     String(invoice?.note || '').includes('ĐÃ HỦY ĐƠN');
@@ -372,15 +382,39 @@ export function StaffInvoicePrintPage() {
                   colSpan={4}
                   className="border border-slate-400 px-3 py-2 text-right font-semibold text-slate-700"
                 >
-                  Tổng số lượng mỹ phẩm xuất kho:
+                  Tạm tính tiền hàng ({totalQuantity} sản phẩm):
                 </td>
                 <td className="border border-slate-400 px-2.5 py-2 text-center font-bold text-slate-900">
                   {totalQuantity}
                 </td>
-                <td className="border border-slate-400 px-3 py-2 text-right text-xs text-slate-600">
-                  Phí giao hàng: 0 ₫
+                <td className="border border-slate-400 px-3 py-2 text-right font-semibold text-slate-900 whitespace-nowrap">
+                  {formatCurrency(subtotalAmount)}
                 </td>
               </tr>
+              <tr className="bg-slate-50/70 break-inside-avoid">
+                <td
+                  colSpan={5}
+                  className="border border-slate-400 px-3 py-1.5 text-right text-xs font-medium text-slate-700"
+                >
+                  Phí vận chuyển tiêu chuẩn:
+                </td>
+                <td className="border border-slate-400 px-3 py-1.5 text-right text-xs font-semibold text-slate-800 whitespace-nowrap">
+                  {shippingFee > 0 ? formatCurrency(shippingFee) : 'Miễn phí (0 ₫)'}
+                </td>
+              </tr>
+              {discountAmount > 0 && (
+                <tr className="bg-emerald-50/40 break-inside-avoid">
+                  <td
+                    colSpan={5}
+                    className="border border-slate-400 px-3 py-1.5 text-right text-xs font-semibold text-emerald-800"
+                  >
+                    Giảm giá voucher{voucherCode ? ` (${voucherCode})` : ''}:
+                  </td>
+                  <td className="border border-slate-400 px-3 py-1.5 text-right text-xs font-bold text-emerald-800 whitespace-nowrap">
+                    -{formatCurrency(discountAmount)}
+                  </td>
+                </tr>
+              )}
               <tr className="bg-emerald-50/70 break-inside-avoid">
                 <td
                   colSpan={5}
@@ -476,7 +510,7 @@ export function StaffInvoicePrintPage() {
             Lumière Cosmetics Vietnam!
           </p>
           <p className="mt-0.5">
-            Cam kết 100% sản phẩm chính hãng • Hỗ trợ đổi trả trong 07 ngày nếu
+            Cam kết 100% sản phẩm chính hãng • Hỗ trợ đổi trả trong 14 ngày nếu
             lỗi từ nhà sản xuất • Hotline CSKH: {store_info?.hotline || '1900 6886'}
           </p>
         </footer>

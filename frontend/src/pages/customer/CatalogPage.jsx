@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowUpDown,
   BadgeCheck,
+  ChevronLeft,
   ChevronRight,
   PackageSearch,
   RefreshCw,
@@ -17,6 +18,8 @@ import { ProductFilterSidebar } from '../../components/customer/ProductFilterSid
 import { formatCurrency } from '../../utils/format';
 import { useModalDialog } from '../../utils/useModalDialog';
 
+const PAGE_SIZE = 12;
+
 const SORT_OPTIONS = [
   { value: 'newest', label: 'Mới lên kệ' },
   { value: 'price_asc', label: 'Giá: Thấp đến Cao' },
@@ -29,6 +32,12 @@ export function CatalogPage() {
   const [categories, setCategories] = useState([]);
   const [brands, setBrands] = useState([]);
   const [products, setProducts] = useState([]);
+  const [pagination, setPagination] = useState({
+    page: 1,
+    limit: PAGE_SIZE,
+    total: 0,
+    total_pages: 1,
+  });
   const [loadingProducts, setLoadingProducts] = useState(true);
   const [error, setError] = useState('');
   const [mobileFilterOpen, setMobileFilterOpen] = useState(false);
@@ -37,9 +46,10 @@ export function CatalogPage() {
   const closeMobileFilter = useCallback(() => setMobileFilterOpen(false), []);
   useModalDialog({ isOpen: mobileFilterOpen, onClose: closeMobileFilter });
 
-  // Đồng bộ trực tiếp bộ lọc từ URL query params
-  const filters = useMemo(
-    () => ({
+  // Đồng bộ trực tiếp bộ lọc & trang hiện tại từ URL query params
+  const filters = useMemo(() => {
+    const rawPage = Number.parseInt(searchParams.get('page') || '1', 10);
+    return {
       search: searchParams.get('search') || '',
       category_id: searchParams.get('category_id') || '',
       brand_id: searchParams.get('brand_id') || '',
@@ -47,9 +57,9 @@ export function CatalogPage() {
       min_price: searchParams.get('min_price') || '',
       max_price: searchParams.get('max_price') || '',
       sort: searchParams.get('sort') || 'newest',
-    }),
-    [searchParams]
-  );
+      page: Number.isFinite(rawPage) && rawPage > 0 ? rawPage : 1,
+    };
+  }, [searchParams]);
 
   // Tải danh mục & thương hiệu
   useEffect(() => {
@@ -82,6 +92,7 @@ export function CatalogPage() {
     if (hasMin && (!Number.isFinite(minVal) || minVal < 0)) {
       setError('Khoảng giá tối thiểu trên bộ lọc không hợp lệ (vui lòng nhập số không âm).');
       setProducts([]);
+      setPagination({ page: 1, limit: PAGE_SIZE, total: 0, total_pages: 1 });
       setLoadingProducts(false);
       return undefined;
     }
@@ -89,6 +100,7 @@ export function CatalogPage() {
     if (hasMax && (!Number.isFinite(maxVal) || maxVal < 0)) {
       setError('Khoảng giá tối đa trên bộ lọc không hợp lệ (vui lòng nhập số không âm).');
       setProducts([]);
+      setPagination({ page: 1, limit: PAGE_SIZE, total: 0, total_pages: 1 });
       setLoadingProducts(false);
       return undefined;
     }
@@ -96,6 +108,7 @@ export function CatalogPage() {
     if (hasMin && hasMax && minVal > maxVal) {
       setError('Mức giá tối thiểu không được lớn hơn mức giá tối đa. Vui lòng điều chỉnh lại khoảng giá.');
       setProducts([]);
+      setPagination({ page: 1, limit: PAGE_SIZE, total: 0, total_pages: 1 });
       setLoadingProducts(false);
       return undefined;
     }
@@ -104,7 +117,10 @@ export function CatalogPage() {
     setLoadingProducts(true);
     setError('');
 
-    const params = {};
+    const params = {
+      page: filters.page,
+      limit: PAGE_SIZE,
+    };
     if (filters.search) params.search = filters.search;
     if (filters.category_id) params.category_id = filters.category_id;
     if (filters.brand_id) params.brand_id = filters.brand_id;
@@ -116,12 +132,30 @@ export function CatalogPage() {
     publicApi
       .get('/products', { params, signal: controller.signal })
       .then((res) => {
-        setProducts(Array.isArray(res.data?.data) ? res.data.data : []);
+        const list = Array.isArray(res.data?.data) ? res.data.data : [];
+        const meta = res.data?.pagination;
+        setProducts(list);
+        if (meta && typeof meta === 'object') {
+          setPagination({
+            page: Number(meta.page) || filters.page,
+            limit: Number(meta.limit) || PAGE_SIZE,
+            total: Number(meta.total) ?? list.length,
+            total_pages: Math.max(1, Number(meta.total_pages) || 1),
+          });
+        } else {
+          setPagination({
+            page: 1,
+            limit: PAGE_SIZE,
+            total: list.length,
+            total_pages: 1,
+          });
+        }
       })
       .catch((err) => {
         if (isCanceledRequest(err)) return;
         setError(getApiErrorMessage(err, 'Không thể tải danh sách mỹ phẩm theo bộ lọc hiện tại.'));
         setProducts([]);
+        setPagination({ page: 1, limit: PAGE_SIZE, total: 0, total_pages: 1 });
       })
       .finally(() => {
         if (!controller.signal.aborted) {
@@ -159,9 +193,14 @@ export function CatalogPage() {
         }
       }
 
+      // Đặt lại về trang 1 khi thay đổi bộ lọc/sắp xếp
+      if (patch.page === undefined) {
+        next.delete('page');
+      }
+
       Object.entries(patch).forEach(([key, val]) => {
         const strVal = val === undefined || val === null ? '' : String(val).trim();
-        if (!strVal || (key === 'sort' && strVal === 'newest')) {
+        if (!strVal || (key === 'sort' && strVal === 'newest') || (key === 'page' && strVal === '1')) {
           next.delete(key);
         } else {
           next.set(key, strVal);
@@ -170,6 +209,18 @@ export function CatalogPage() {
       setSearchParams(next);
     },
     [searchParams, setSearchParams, brands, categories, filters.category_id, filters.brand_id]
+  );
+
+  const handlePageChange = useCallback(
+    (nextPage) => {
+      const bounded = Math.max(1, Math.min(pagination.total_pages, nextPage));
+      if (bounded === filters.page) return;
+      handleUpdateFilters({ page: String(bounded) });
+      if (typeof window !== 'undefined') {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+    },
+    [pagination.total_pages, filters.page, handleUpdateFilters]
   );
 
   // Xóa toàn bộ điều kiện lọc
@@ -540,10 +591,17 @@ export function CatalogPage() {
                   <p className="text-xs sm:text-sm text-stone-600">
                     {loadingProducts ? (
                       <span className="text-stone-500">Đang cập nhật danh sách sản phẩm...</span>
+                    ) : pagination.total_pages > 1 ? (
+                      <>
+                        Hiển thị{' '}
+                        <strong className="font-bold text-stone-950">{products.length}</strong> /{' '}
+                        <strong className="font-bold text-stone-950">{pagination.total}</strong> sản
+                        phẩm (Trang {pagination.page}/{pagination.total_pages})
+                      </>
                     ) : (
                       <>
                         Hiển thị{' '}
-                        <strong className="font-bold text-stone-950">{products.length}</strong> sản
+                        <strong className="font-bold text-stone-950">{pagination.total}</strong> sản
                         phẩm chính hãng
                       </>
                     )}
@@ -686,11 +744,91 @@ export function CatalogPage() {
                 </div>
               </div>
             ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-6">
-                {products.map((product) => (
-                  <ProductCard key={product.id} product={product} />
-                ))}
-              </div>
+              <>
+                <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-6">
+                  {products.map((product) => (
+                    <ProductCard key={product.id} product={product} />
+                  ))}
+                </div>
+
+                {pagination.total_pages > 1 && (
+                  <nav
+                    aria-label="Phân trang danh mục sản phẩm"
+                    className="mt-8 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-stone-200/80 bg-white px-4 py-3 shadow-sm"
+                  >
+                    <p className="text-xs text-stone-500 tabular-nums">
+                      Trang{' '}
+                      <strong className="font-bold text-stone-900">{pagination.page}</strong> /{' '}
+                      <strong className="font-bold text-stone-900">
+                        {pagination.total_pages}
+                      </strong>{' '}
+                      • Tổng <strong className="font-bold text-stone-900">{pagination.total}</strong>{' '}
+                      sản phẩm
+                    </p>
+
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={pagination.page <= 1}
+                        onClick={() => handlePageChange(pagination.page - 1)}
+                        className="inline-flex items-center gap-1 rounded-xl border border-stone-200 bg-white px-3 py-1.5 text-xs font-semibold text-stone-700 hover:border-stone-900 hover:text-stone-950 disabled:cursor-not-allowed disabled:opacity-40 transition-colors"
+                      >
+                        <ChevronLeft className="h-3.5 w-3.5" />
+                        <span>Trước</span>
+                      </button>
+
+                      {Array.from({ length: pagination.total_pages }, (_, idx) => idx + 1)
+                        .filter(
+                          (p) =>
+                            p === 1 ||
+                            p === pagination.total_pages ||
+                            Math.abs(p - pagination.page) <= 1
+                        )
+                        .reduce((acc, p, idx, arr) => {
+                          if (idx > 0 && p - arr[idx - 1] > 1) {
+                            acc.push(`ellipsis-${p}`);
+                          }
+                          acc.push(p);
+                          return acc;
+                        }, [])
+                        .map((item) =>
+                          typeof item === 'string' ? (
+                            <span
+                              key={item}
+                              className="px-1.5 text-xs font-semibold text-stone-400"
+                            >
+                              …
+                            </span>
+                          ) : (
+                            <button
+                              key={item}
+                              type="button"
+                              aria-current={item === pagination.page ? 'page' : undefined}
+                              onClick={() => handlePageChange(item)}
+                              className={`min-w-[2rem] rounded-xl px-2.5 py-1.5 text-xs font-bold tabular-nums transition-colors ${
+                                item === pagination.page
+                                  ? 'bg-stone-950 text-white shadow-sm'
+                                  : 'border border-stone-200 bg-white text-stone-700 hover:border-stone-900 hover:text-stone-950'
+                              }`}
+                            >
+                              {item}
+                            </button>
+                          )
+                        )}
+
+                      <button
+                        type="button"
+                        disabled={pagination.page >= pagination.total_pages}
+                        onClick={() => handlePageChange(pagination.page + 1)}
+                        className="inline-flex items-center gap-1 rounded-xl border border-stone-200 bg-white px-3 py-1.5 text-xs font-semibold text-stone-700 hover:border-stone-900 hover:text-stone-950 disabled:cursor-not-allowed disabled:opacity-40 transition-colors"
+                      >
+                        <span>Sau</span>
+                        <ChevronRight className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </nav>
+                )}
+              </>
             )}
           </div>
         </div>

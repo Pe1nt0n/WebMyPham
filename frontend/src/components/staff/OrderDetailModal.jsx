@@ -2,7 +2,9 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   AlertOctagon,
   AlertTriangle,
+  BadgeCheck,
   Ban,
+  Check,
   CheckCircle2,
   CreditCard,
   FileCheck2,
@@ -12,7 +14,9 @@ import {
   Phone,
   Printer,
   ShieldCheck,
+  Truck,
   User,
+  Wallet,
   X,
 } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
@@ -23,11 +27,14 @@ import {
   formatCurrency,
   formatDateTime,
   getApiErrorMessage,
-  ORDER_STATUS_CONFIG,
   PAYMENT_METHOD_CONFIG,
 } from '../../utils/format';
 import { useModalDialog } from '../../utils/useModalDialog';
 import { CancelOrderModal } from './CancelOrderModal';
+import {
+  getStaffOrderStatusMeta,
+  getStaffPaymentStatusMeta,
+} from './staffHelpers';
 import { triggerStaffSidebarRefresh } from './StaffLayout';
 
 const QUICK_APPROVE_NOTES = [
@@ -36,10 +43,18 @@ const QUICK_APPROVE_NOTES = [
   'Đóng gói chống sốc tiêu chuẩn Lumière Cosmetics',
 ];
 
-const COMMERCIAL_ORDER_LABELS = {
-  PENDING: 'Chờ xác nhận',
-  APPROVED: 'Đã duyệt & Xuất kho',
-  CANCELLED: 'Đã hủy',
+const FULFILLMENT_STEPS = [
+  { key: 'PENDING', label: 'Chờ xác nhận', rank: 1 },
+  { key: 'APPROVED', label: 'Đã duyệt & Xuất kho', rank: 2 },
+  { key: 'SHIPPING', label: 'Đang giao hàng', rank: 3 },
+  { key: 'DELIVERED', label: 'Đã giao hàng', rank: 4 },
+];
+
+const FULFILLMENT_RANK = {
+  PENDING: 1,
+  APPROVED: 2,
+  SHIPPING: 3,
+  DELIVERED: 4,
 };
 
 export function OrderDetailModal({
@@ -57,10 +72,12 @@ export function OrderDetailModal({
 
   const [approveNote, setApproveNote] = useState('');
   const [approving, setApproving] = useState(false);
+  const [updatingStatus, setUpdatingStatus] = useState(false);
   const [approveError, setApproveError] = useState('');
   const [justApprovedInvoice, setJustApprovedInvoice] = useState(null);
 
   const [cancelModalOpen, setCancelModalOpen] = useState(false);
+  const isBusy = approving || updatingStatus;
 
   const fetchOrderDetail = useCallback(async () => {
     if (!orderId) return;
@@ -87,10 +104,29 @@ export function OrderDetailModal({
   useModalDialog({
     isOpen,
     onClose,
-    disabled: approving,
+    disabled: isBusy,
   });
 
   if (!isOpen) return null;
+
+  const handleUpdateOrderStatus = async (payload, fallbackSuccess) => {
+    if (!order) return;
+    setApproveError('');
+    try {
+      setUpdatingStatus(true);
+      const res = await staffApi.patch(`/staff/orders/${order.id}/status`, payload);
+      toast.success(res.data?.message || fallbackSuccess);
+      triggerStaffSidebarRefresh();
+      await fetchOrderDetail();
+      if (onOrderUpdated) onOrderUpdated();
+    } catch (err) {
+      const msg = getApiErrorMessage(err, 'Không thể cập nhật trạng thái đơn hàng.');
+      setApproveError(msg);
+      toast.error(msg);
+    } finally {
+      setUpdatingStatus(false);
+    }
+  };
 
   const handleApproveOrder = async () => {
     if (!order) return;
@@ -130,16 +166,28 @@ export function OrderDetailModal({
     if (onOrderUpdated) onOrderUpdated();
   };
 
-  const statusMeta = order
-    ? ORDER_STATUS_CONFIG[order.status] || ORDER_STATUS_CONFIG.PENDING
-    : ORDER_STATUS_CONFIG.PENDING;
-  const statusLabel = order
-    ? COMMERCIAL_ORDER_LABELS[order.status] || statusMeta.label
-    : COMMERCIAL_ORDER_LABELS.PENDING;
+  const statusMeta = getStaffOrderStatusMeta(order?.status || 'PENDING');
+  const statusLabel = statusMeta.label;
+  const paymentStatusMeta = getStaffPaymentStatusMeta(order?.payment_status);
 
   const paymentMeta = order
     ? PAYMENT_METHOD_CONFIG[order.payment_method] || PAYMENT_METHOD_CONFIG.COD
     : PAYMENT_METHOD_CONFIG.COD;
+
+  const currentRank = FULFILLMENT_RANK[order?.status] || 1;
+  const canCancel = Boolean(
+    order && ['PENDING', 'APPROVED', 'SHIPPING'].includes(order.status)
+  );
+  const canPrintInvoice = Boolean(
+    order &&
+      ['APPROVED', 'SHIPPING', 'DELIVERED'].includes(order.status) &&
+      order.invoice
+  );
+  const canMarkPaid = Boolean(
+    order &&
+      order.status !== 'CANCELLED' &&
+      (order.payment_status || 'UNPAID') === 'UNPAID'
+  );
 
   const items = Array.isArray(order?.items) ? order.items : [];
   const insufficientItems =
@@ -148,6 +196,13 @@ export function OrderDetailModal({
           (item) => Number(item.current_stock) < Number(item.quantity)
         )
       : [];
+  const isStockSufficient =
+    order?.is_stock_sufficient !== undefined
+      ? Boolean(order.is_stock_sufficient)
+      : insufficientItems.length === 0;
+  const hasCancellationAudit = Boolean(
+    order?.cancel_reason || order?.cancelled_by_name || order?.cancelled_at
+  );
 
   const restockProductsLink =
     insufficientItems.length === 1
@@ -167,7 +222,7 @@ export function OrderDetailModal({
         <div
           className="fixed inset-0 bg-slate-950/55 backdrop-blur-[2px]"
           onClick={() => {
-            if (!approving) onClose();
+            if (!isBusy) onClose();
           }}
         />
 
@@ -187,14 +242,24 @@ export function OrderDetailModal({
                     Đơn đặt hàng #{orderId}
                   </h3>
                   {order && (
-                    <span
-                      className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold ${statusMeta.badgeClass}`}
-                    >
+                    <>
                       <span
-                        className={`h-1.5 w-1.5 rounded-full ${statusMeta.dotClass}`}
-                      />
-                      {statusLabel}
-                    </span>
+                        className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold ${statusMeta.badgeClass}`}
+                      >
+                        <span
+                          className={`h-1.5 w-1.5 rounded-full ${statusMeta.dotClass}`}
+                        />
+                        {statusLabel}
+                      </span>
+                      <span
+                        className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold ${paymentStatusMeta.badgeClass}`}
+                      >
+                        <span
+                          className={`h-1.5 w-1.5 rounded-full ${paymentStatusMeta.dotClass}`}
+                        />
+                        {paymentStatusMeta.label}
+                      </span>
+                    </>
                   )}
                 </div>
                 {order && (
@@ -211,7 +276,7 @@ export function OrderDetailModal({
 
             <button
               type="button"
-              disabled={approving}
+              disabled={isBusy}
               onClick={onClose}
               aria-label="Đóng hộp thoại"
               className="rounded-xl p-2 text-slate-400 hover:bg-slate-200/60 hover:text-slate-600 transition-colors"
@@ -278,7 +343,7 @@ export function OrderDetailModal({
                 )}
 
                 {/* Cảnh báo Không đủ tồn kho để xuất */}
-                {insufficientItems.length > 0 && (
+                {order.status === 'PENDING' && !isStockSufficient && (
                   <div className="rounded-2xl border border-rose-200 bg-rose-50/90 p-4">
                     <div className="flex items-start gap-3">
                       <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-rose-600 text-white">
@@ -286,7 +351,7 @@ export function OrderDetailModal({
                       </div>
                       <div className="flex-1 text-xs leading-relaxed text-rose-900">
                         <p className="text-sm font-bold text-rose-950">
-                          Không đủ tồn kho để xuất ({insufficientItems.length}{' '}
+                          Không đủ tồn kho để xuất ({insufficientItems.length || 'một số'}{' '}
                           mặt hàng thiếu số lượng khả dụng)
                         </p>
                         <p className="mt-1">
@@ -310,6 +375,46 @@ export function OrderDetailModal({
                   </div>
                 )}
 
+                {/* Hồ sơ kiểm toán Hủy đơn hàng */}
+                {order.status === 'CANCELLED' && hasCancellationAudit && (
+                  <div className="rounded-2xl border border-rose-200 bg-rose-50/80 p-4">
+                    <div className="flex items-start gap-3">
+                      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-rose-600 text-white">
+                        <Ban className="h-4 w-4" />
+                      </div>
+                      <div className="flex-1 space-y-1 text-xs leading-relaxed text-rose-950">
+                        <p className="text-sm font-bold text-rose-950">
+                          Thông tin Hủy đơn &amp; Lưu vết Đối soát
+                        </p>
+                        {order.cancel_reason && (
+                          <p>
+                            <span className="font-semibold text-rose-800">Lý do hủy: </span>
+                            <span>{order.cancel_reason}</span>
+                          </p>
+                        )}
+                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-rose-800">
+                          {order.cancelled_by_name && (
+                            <span>
+                              Người thực hiện:{' '}
+                              <strong className="font-semibold text-rose-950">
+                                {order.cancelled_by_name}
+                              </strong>
+                            </span>
+                          )}
+                          {order.cancelled_at && (
+                            <span className="tabular-nums">
+                              Thời gian hủy:{' '}
+                              <strong className="font-semibold text-rose-950">
+                                {formatDateTime(order.cancelled_at)}
+                              </strong>
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
                 {/* Hiển thị thông báo từ chối xuất kho từ máy chủ */}
                 {approveError && (
                   <div className="rounded-xl border border-rose-200 bg-rose-100/60 px-4 py-3 text-xs font-medium text-rose-900 flex items-start gap-2.5">
@@ -319,6 +424,64 @@ export function OrderDetailModal({
                         Yêu cầu xác nhận xuất kho chưa thể thực hiện:
                       </p>
                       <p className="mt-0.5">{approveError}</p>
+                    </div>
+                  </div>
+                )}
+
+                {/* Tiến trình xử lý & giao nhận đơn hàng */}
+                {order.status !== 'CANCELLED' && (
+                  <div className="rounded-2xl border border-slate-200/80 bg-slate-50/60 px-4 py-3.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      {FULFILLMENT_STEPS.map((step, idx) => {
+                        const completed = currentRank >= step.rank;
+                        const isCurrent = currentRank === step.rank;
+                        return (
+                          <div
+                            key={step.key}
+                            className="flex items-center gap-2 min-w-0"
+                          >
+                            <div
+                              className={`flex items-center gap-1.5 text-xs font-semibold ${
+                                completed
+                                  ? step.key === 'SHIPPING' && isCurrent
+                                    ? 'text-sky-700'
+                                    : step.key === 'DELIVERED'
+                                      ? 'text-teal-700'
+                                      : 'text-emerald-700'
+                                  : 'text-slate-400'
+                              }`}
+                            >
+                              <span
+                                className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[10px] font-bold ${
+                                  completed
+                                    ? step.key === 'SHIPPING' && isCurrent
+                                      ? 'bg-sky-600 text-white'
+                                      : step.key === 'DELIVERED'
+                                        ? 'bg-teal-600 text-white'
+                                        : 'bg-emerald-600 text-white'
+                                    : 'border border-slate-300 bg-white text-slate-400'
+                                }`}
+                              >
+                                {completed ? (
+                                  <Check className="h-3 w-3" />
+                                ) : (
+                                  step.rank
+                                )}
+                              </span>
+                              <span className="truncate">{step.label}</span>
+                            </div>
+                            {idx < FULFILLMENT_STEPS.length - 1 && (
+                              <div
+                                className={`hidden sm:block h-0.5 w-8 lg:w-14 rounded-full ${
+                                  currentRank > step.rank
+                                    ? 'bg-emerald-500'
+                                    : 'bg-slate-200'
+                                }`}
+                              />
+                            )}
+                          </div>
+                        );
+                      })}
                     </div>
                   </div>
                 )}
@@ -380,13 +543,21 @@ export function OrderDetailModal({
                     </h4>
 
                     <div className="space-y-2 text-sm">
-                      <p className="text-slate-700 flex items-center gap-1.5">
+                      <p className="text-slate-700 flex flex-wrap items-center gap-1.5">
                         <CreditCard className="h-3.5 w-3.5 text-slate-400" />
                         <span className="text-slate-500">Thanh toán: </span>
                         <span
                           className={`rounded-lg px-2 py-0.5 text-xs font-semibold ${paymentMeta.badgeClass}`}
                         >
                           {paymentMeta.label}
+                        </span>
+                        <span
+                          className={`inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-xs font-semibold ${paymentStatusMeta.badgeClass}`}
+                        >
+                          <span
+                            className={`h-1.5 w-1.5 rounded-full ${paymentStatusMeta.dotClass}`}
+                          />
+                          {paymentStatusMeta.label}
                         </span>
                       </p>
 
@@ -574,8 +745,46 @@ export function OrderDetailModal({
                           );
                         })}
                       </tbody>
-                      <tfoot className="border-t border-slate-200/80 bg-slate-50/90">
+                      <tfoot className="border-t border-slate-200/80 bg-slate-50/90 text-xs sm:text-sm">
                         <tr>
+                          <td
+                            colSpan={5}
+                            className="px-4 py-2 text-right font-medium text-slate-600"
+                          >
+                            Tạm tính tiền hàng:
+                          </td>
+                          <td className="px-4 py-2 text-right font-semibold text-slate-800 whitespace-nowrap tabular-nums">
+                            {formatCurrency(order.subtotal_amount ?? order.total_amount)}
+                          </td>
+                        </tr>
+                        <tr>
+                          <td
+                            colSpan={5}
+                            className="px-4 py-1.5 text-right font-medium text-slate-600"
+                          >
+                            Phí vận chuyển:
+                          </td>
+                          <td className="px-4 py-1.5 text-right font-semibold text-slate-800 whitespace-nowrap tabular-nums">
+                            {Number(order.shipping_fee || 0) > 0
+                              ? formatCurrency(order.shipping_fee)
+                              : 'Miễn phí (0 ₫)'}
+                          </td>
+                        </tr>
+                        {Number(order.discount_amount || 0) > 0 && (
+                          <tr>
+                            <td
+                              colSpan={5}
+                              className="px-4 py-1.5 text-right font-medium text-emerald-700"
+                            >
+                              Giảm giá
+                              {order.voucher_code ? ` (${order.voucher_code})` : ''}:
+                            </td>
+                            <td className="px-4 py-1.5 text-right font-bold text-emerald-700 whitespace-nowrap tabular-nums">
+                              -{formatCurrency(order.discount_amount)}
+                            </td>
+                          </tr>
+                        )}
+                        <tr className="border-t border-slate-200">
                           <td
                             colSpan={5}
                             className="px-4 py-3 text-right text-sm font-semibold text-slate-700"
@@ -637,68 +846,158 @@ export function OrderDetailModal({
 
           {/* Footer Thao tác */}
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200/80 bg-slate-50/70 px-6 py-4">
-            <div>
-              {order &&
-                (order.status === 'PENDING' || order.status === 'APPROVED') && (
-                  <button
-                    type="button"
-                    disabled={approving}
-                    onClick={() => setCancelModalOpen(true)}
-                    className="inline-flex items-center gap-2 rounded-xl border border-rose-200 bg-white px-4 py-2.5 text-xs sm:text-sm font-semibold text-rose-600 hover:bg-rose-50 hover:border-rose-300 disabled:opacity-50 transition-colors"
-                  >
-                    <Ban className="h-4 w-4" />
-                    <span>
-                      {order.status === 'APPROVED'
-                        ? 'Hủy đơn & Hoàn nhập kho'
-                        : 'Hủy đơn đặt hàng'}
-                    </span>
-                  </button>
-                )}
+            <div className="flex flex-wrap items-center gap-2">
+              {canCancel && (
+                <button
+                  type="button"
+                  disabled={isBusy}
+                  onClick={() => setCancelModalOpen(true)}
+                  className="inline-flex items-center gap-2 rounded-xl border border-rose-200 bg-white px-4 py-2.5 text-xs sm:text-sm font-semibold text-rose-600 hover:bg-rose-50 hover:border-rose-300 disabled:opacity-50 transition-colors"
+                >
+                  <Ban className="h-4 w-4" />
+                  <span>
+                    {order.status === 'PENDING'
+                      ? 'Hủy đơn đặt hàng'
+                      : 'Hủy đơn & Hoàn nhập kho'}
+                  </span>
+                </button>
+              )}
+
+              {canMarkPaid && (
+                <button
+                  type="button"
+                  disabled={isBusy}
+                  onClick={() =>
+                    handleUpdateOrderStatus(
+                      { payment_status: 'PAID' },
+                      `Đã đánh dấu đơn hàng #${order.id} là Đã thanh toán.`
+                    )
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs sm:text-sm font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50 transition-colors"
+                >
+                  {updatingStatus ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Wallet className="h-4 w-4" />
+                  )}
+                  <span>Đánh dấu đã thanh toán</span>
+                </button>
+              )}
             </div>
 
-            <div className="flex items-center gap-2.5">
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                disabled={approving}
+                disabled={isBusy}
                 onClick={onClose}
                 className="rounded-xl border border-slate-200/90 bg-white px-4 py-2.5 text-xs sm:text-sm font-medium text-slate-700 hover:bg-slate-100"
               >
                 Đóng
               </button>
 
-              {order?.status === 'APPROVED' && order.invoice && (
+              {canPrintInvoice && (
                 <button
                   type="button"
                   onClick={() => {
                     onClose();
                     navigate(`/staff/invoices/${order.invoice.id}/print`);
                   }}
-                  className="inline-flex items-center gap-2 rounded-xl bg-emerald-700 px-4 py-2.5 text-xs sm:text-sm font-semibold text-white shadow-sm hover:bg-emerald-800 transition-colors"
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-white px-3.5 py-2.5 text-xs sm:text-sm font-semibold text-emerald-800 shadow-sm hover:bg-emerald-50 transition-colors"
                 >
                   <Printer className="h-4 w-4" />
-                  <span>In hóa đơn ({order.invoice.invoice_code})</span>
+                  <span>In HĐ ({order.invoice.invoice_code})</span>
+                </button>
+              )}
+
+              {order?.status === 'APPROVED' && (
+                <>
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() =>
+                      handleUpdateOrderStatus(
+                        { status: 'SHIPPING' },
+                        `Đơn hàng #${order.id} đã chuyển sang trạng thái Đang giao hàng.`
+                      )
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-sky-600 px-4 py-2.5 text-xs sm:text-sm font-semibold text-white shadow-sm hover:bg-sky-700 disabled:opacity-60 transition-colors"
+                  >
+                    {updatingStatus ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <Truck className="h-4 w-4" />
+                    )}
+                    <span>Bắt đầu giao hàng</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() =>
+                      handleUpdateOrderStatus(
+                        { status: 'DELIVERED' },
+                        `Đơn hàng #${order.id} đã được xác nhận Đã giao hàng.`
+                      )
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-teal-600 px-4 py-2.5 text-xs sm:text-sm font-semibold text-white shadow-sm hover:bg-teal-700 disabled:opacity-60 transition-colors"
+                  >
+                    {updatingStatus ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <BadgeCheck className="h-4 w-4" />
+                    )}
+                    <span>Xác nhận đã giao</span>
+                  </button>
+                </>
+              )}
+
+              {order?.status === 'SHIPPING' && (
+                <button
+                  type="button"
+                  disabled={isBusy}
+                  onClick={() =>
+                    handleUpdateOrderStatus(
+                      { status: 'DELIVERED' },
+                      `Đơn hàng #${order.id} đã được xác nhận Đã giao hàng.`
+                    )
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-teal-600 px-4 py-2.5 text-xs sm:text-sm font-semibold text-white shadow-sm hover:bg-teal-700 disabled:opacity-60 transition-colors"
+                >
+                  {updatingStatus ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <BadgeCheck className="h-4 w-4" />
+                  )}
+                  <span>Xác nhận đã giao</span>
                 </button>
               )}
 
               {order?.status === 'PENDING' && (
                 <button
                   type="button"
-                  disabled={approving}
+                  disabled={isBusy || !isStockSufficient}
                   onClick={handleApproveOrder}
-                  className={`inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-xs sm:text-sm font-semibold text-white shadow-sm transition-all disabled:opacity-60 ${
-                    insufficientItems.length > 0
-                      ? 'bg-amber-600 hover:bg-amber-700'
-                      : 'bg-emerald-700 hover:bg-emerald-800'
+                  title={
+                    !isStockSufficient
+                      ? 'Không đủ tồn kho khả dụng để duyệt đơn. Vui lòng nhập bổ sung kho trước.'
+                      : 'Xác nhận xuất kho và phát hành hóa đơn bán lẻ'
+                  }
+                  className={`inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-xs sm:text-sm font-semibold shadow-sm transition-all ${
+                    !isStockSufficient
+                      ? 'cursor-not-allowed border border-rose-200 bg-rose-50 text-rose-600'
+                      : 'bg-emerald-700 text-white hover:bg-emerald-800 disabled:opacity-60'
                   }`}
                 >
                   {approving ? (
                     <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : !isStockSufficient ? (
+                    <AlertTriangle className="h-4 w-4" />
                   ) : (
                     <PackageCheck className="h-4 w-4" />
                   )}
                   <span>
-                    {insufficientItems.length > 0
-                      ? 'Xác nhận xuất kho'
+                    {!isStockSufficient
+                      ? 'Thiếu tồn kho — Chưa thể duyệt'
                       : 'Xác nhận & Xuất hóa đơn'}
                   </span>
                 </button>

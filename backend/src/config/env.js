@@ -14,16 +14,16 @@ const IS_PRODUCTION = NODE_ENV === 'production';
 if (IS_PRODUCTION) {
   if (
     !process.env.JWT_SECRET ||
-    process.env.JWT_SECRET.trim().length < 16 ||
+    process.env.JWT_SECRET.trim().length < 32 ||
     process.env.JWT_SECRET.trim() === DEFAULT_DEV_JWT_SECRET
   ) {
     throw new Error(
-      '[SECURITY CONFIG] Môi trường production bắt buộc cấu hình JWT_SECRET riêng tối thiểu 16 ký tự.'
+      '[SECURITY CONFIG] Môi trường production bắt buộc cấu hình JWT_SECRET riêng tối thiểu 32 ký tự.'
     );
   }
-  if (process.env.DB_PASSWORD === undefined) {
+  if (process.env.DB_PASSWORD === undefined || String(process.env.DB_PASSWORD).trim() === '') {
     throw new Error(
-      '[SECURITY CONFIG] Môi trường production bắt buộc khai báo tường minh biến môi trường DB_PASSWORD.'
+      '[SECURITY CONFIG] Môi trường production bắt buộc khai báo mật khẩu DB_PASSWORD không được để trống.'
     );
   }
 }

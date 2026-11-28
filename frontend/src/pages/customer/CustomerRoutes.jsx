@@ -4,6 +4,7 @@ import { StorefrontLayout } from '../../components/customer/StorefrontLayout';
 import { CartPage } from './CartPage';
 import { CatalogPage } from './CatalogPage';
 import { CheckoutPage } from './CheckoutPage';
+import { ForgotPasswordPage } from './ForgotPasswordPage';
 import { HomePage } from './HomePage';
 import { LoginPage } from './LoginPage';
 import { NotFoundPage } from './NotFoundPage';
@@ -12,6 +13,7 @@ import { OrdersPage } from './OrdersPage';
 import { ProductDetailPage } from './ProductDetailPage';
 import { ProfilePage } from './ProfilePage';
 import { RegisterPage } from './RegisterPage';
+import { WishlistPage } from './WishlistPage';
 
 /**
  * Định tuyến Phân hệ Khách hàng mua sắm (Customer Storefront — mount tại `/*` trong App.jsx)
@@ -25,8 +27,10 @@ export function CustomerRoutes() {
         <Route path="products" element={<CatalogPage />} />
         <Route path="products/:id" element={<ProductDetailPage />} />
         <Route path="cart" element={<CartPage />} />
+        <Route path="wishlist" element={<WishlistPage />} />
         <Route path="login" element={<LoginPage />} />
         <Route path="register" element={<RegisterPage />} />
+        <Route path="forgot-password" element={<ForgotPasswordPage />} />
 
         {/* Các trang yêu cầu đăng nhập tài khoản Khách hàng (CUSTOMER) */}
         <Route element={<RequireCustomer />}>

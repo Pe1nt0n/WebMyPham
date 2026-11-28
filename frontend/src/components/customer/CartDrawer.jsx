@@ -16,11 +16,16 @@ import {
 import { Link, useNavigate } from 'react-router-dom';
 import { ProductImage } from '../common/ProductImage';
 import { useCart } from '../../contexts/CartContext';
-import { formatCurrency } from '../../utils/format';
+import {
+  calculateShippingFee,
+  formatCurrency,
+  FREE_SHIPPING_THRESHOLD,
+  STANDARD_SHIPPING_FEE,
+} from '../../utils/format';
 import { useModalDialog } from '../../utils/useModalDialog';
 
 export const OPEN_CART_DRAWER_EVENT = 'lumiere:open-cart-drawer';
-export const FREESHIP_THRESHOLD = 499000;
+export const FREESHIP_THRESHOLD = FREE_SHIPPING_THRESHOLD;
 
 /**
  * Tiện ích phát sự kiện mở Mini-Cart trượt ngang từ bất kỳ thẻ sản phẩm hay modal nào.
@@ -51,22 +56,24 @@ export function CartDrawer({ isOpen, onClose }) {
 
   useModalDialog({ isOpen, onClose });
 
-  // Đồng bộ ngầm tồn kho & giá bán thực tế mỗi khi mở Mini-Cart
+  // Đồng bộ ngầm tồn kho & giá bán thực tế chỉ khi mở Mini-Cart (tránh lặp lại khi xóa SP)
   useEffect(() => {
-    if (!isOpen || items.length === 0) return undefined;
+    if (!isOpen) return undefined;
     const controller = new AbortController();
     syncCart({ silent: true, signal: controller.signal });
     return () => controller.abort();
-  }, [isOpen, items.length, syncCart]);
+  }, [isOpen, syncCart]);
 
   if (!isOpen) return null;
 
-  const remainingForFreeship = Math.max(0, FREESHIP_THRESHOLD - totalAmount);
+  const remainingForFreeship = Math.max(0, FREE_SHIPPING_THRESHOLD - totalAmount);
   const progressPercent =
     totalAmount <= 0
       ? 0
-      : Math.min(100, Math.round((totalAmount / FREESHIP_THRESHOLD) * 100));
-  const unlockedFreeship = totalAmount >= FREESHIP_THRESHOLD;
+      : Math.min(100, Math.round((totalAmount / FREE_SHIPPING_THRESHOLD) * 100));
+  const unlockedFreeship = totalAmount >= FREE_SHIPPING_THRESHOLD;
+  const shippingFee = calculateShippingFee(totalAmount);
+  const estimatedTotal = totalAmount + shippingFee;
 
   const handleCheckout = () => {
     onClose();
@@ -126,14 +133,13 @@ export function CartDrawer({ isOpen, onClose }) {
           </button>
         </div>
 
-        {/* Thanh tiến trình Freeship & Quà tặng độc quyền */}
+        {/* Thanh tiến trình Freeship */}
         <div className="border-b border-stone-200/70 bg-[#FAF8F5] px-5 py-3.5">
           {unlockedFreeship ? (
             <div className="flex items-center gap-2 text-xs font-medium text-emerald-800">
               <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
               <span>
-                Đơn hàng đủ điều kiện{' '}
-                <strong className="font-semibold">Freeship nhanh 2H & Quà tặng độc quyền</strong>!
+                <strong className="font-semibold">Đơn hàng đã đạt miễn phí vận chuyển!</strong>
               </span>
             </div>
           ) : (
@@ -144,7 +150,7 @@ export function CartDrawer({ isOpen, onClose }) {
                 <strong className="font-bold text-lumiere-700">
                   {formatCurrency(remainingForFreeship)}
                 </strong>{' '}
-                để nhận <strong className="font-semibold text-stone-900">Freeship nhanh 2H & Quà tặng độc quyền</strong>
+                để được <strong className="font-semibold text-stone-900">miễn phí vận chuyển {formatCurrency(STANDARD_SHIPPING_FEE)}</strong>
               </span>
             </div>
           )}
@@ -328,17 +334,21 @@ export function CartDrawer({ isOpen, onClose }) {
           <div className="border-t border-stone-200/90 bg-white p-5 space-y-3.5">
             <div className="space-y-1.5">
               <div className="flex items-center justify-between text-xs text-stone-500">
-                <span>Vận chuyển tiêu chuẩn</span>
-                <span className={unlockedFreeship ? 'font-semibold text-emerald-700' : 'text-stone-700'}>
-                  {unlockedFreeship ? 'Miễn phí (0 ₫)' : 'Miễn phí cho đơn từ 499.000 ₫'}
-                </span>
+                <span>Tạm tính ({totalItems} món)</span>
+                <span className="font-semibold text-stone-800">{formatCurrency(totalAmount)}</span>
               </div>
-              <div className="flex items-baseline justify-between pt-1">
-                <span className="text-sm font-semibold text-stone-800">
-                  Tạm tính ({totalItems} món)
-                </span>
+              <div className="flex items-center justify-between text-xs text-stone-500">
+                <span>Phí vận chuyển tiêu chuẩn</span>
+                {shippingFee === 0 ? (
+                  <span className="font-semibold text-emerald-700">Miễn phí (0 ₫)</span>
+                ) : (
+                  <span className="font-semibold text-stone-800">{formatCurrency(shippingFee)}</span>
+                )}
+              </div>
+              <div className="flex items-baseline justify-between pt-1 border-t border-stone-100">
+                <span className="text-sm font-semibold text-stone-800">Tổng dự kiến</span>
                 <span className="text-xl font-bold tracking-tight text-stone-950">
-                  {formatCurrency(totalAmount)}
+                  {formatCurrency(estimatedTotal)}
                 </span>
               </div>
             </div>

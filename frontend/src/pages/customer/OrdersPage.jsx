@@ -1,34 +1,52 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   ArrowRight,
+  Ban,
   Calendar,
   Check,
   ChevronRight,
   Clock,
   CreditCard,
   FileCheck2,
+  Loader2,
   Package,
   RefreshCw,
+  RotateCcw,
   ShoppingBag,
+  Truck,
   User,
   XCircle,
 } from 'lucide-react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { customerApi, getApiErrorMessage, isCanceledRequest } from '../../api/clients';
 import { ProductImage } from '../../components/common/ProductImage';
+import { CustomerCancelOrderModal } from '../../components/customer/CustomerCancelOrderModal';
+import { useCart } from '../../contexts/CartContext';
+import { useToast } from '../../contexts/ToastContext';
 import {
   formatCurrency,
   formatDateTime,
-  ORDER_STATUS_CONFIG,
+  getOrderStatusMeta,
+  getPaymentStatusMeta,
   PAYMENT_METHOD_LABELS,
 } from '../../utils/format';
+import { reorderOrderItems } from '../../utils/reorder';
 
 const STATUS_TABS = [
   { value: '', label: 'Tất cả đơn hàng' },
-  { value: 'PENDING', label: 'Đang chờ xác nhận' },
-  { value: 'APPROVED', label: 'Đã duyệt & Xuất hóa đơn' },
+  { value: 'PENDING', label: 'Chờ xác nhận' },
+  { value: 'APPROVED', label: 'Đã duyệt & Xuất HĐ' },
+  { value: 'SHIPPING', label: 'Đang giao hàng' },
+  { value: 'DELIVERED', label: 'Đã giao hàng' },
   { value: 'CANCELLED', label: 'Đã hủy' },
 ];
+
+const FULFILLMENT_RANK = {
+  PENDING: 1,
+  APPROVED: 2,
+  SHIPPING: 3,
+  DELIVERED: 4,
+};
 
 function OrderMiniStepper({ status, invoiceCode }) {
   if (status === 'CANCELLED') {
@@ -40,75 +58,66 @@ function OrderMiniStepper({ status, invoiceCode }) {
     );
   }
 
-  const isApproved = status === 'APPROVED';
+  const rank = FULFILLMENT_RANK[status] || 1;
+  const steps = [
+    { key: 'PENDING', label: 'Đặt hàng', done: rank >= 1, active: rank === 1 },
+    {
+      key: 'APPROVED',
+      label: invoiceCode ? `Đã duyệt (${invoiceCode})` : 'Đã duyệt & Xuất HĐ',
+      done: rank >= 2,
+      active: rank === 2,
+    },
+    { key: 'SHIPPING', label: 'Đang giao hàng', done: rank >= 3, active: rank === 3 },
+    { key: 'DELIVERED', label: 'Đã giao hàng', done: rank >= 4, active: rank === 4 },
+  ];
 
   return (
     <div
       aria-label="Tiến trình đơn hàng"
       className="rounded-2xl border border-stone-200/70 bg-stone-50/60 px-4 py-3"
     >
-      <div className="flex items-center justify-between gap-2 text-xs">
-        {/* Step 1 */}
-        <div className="flex items-center gap-2 font-bold text-emerald-700">
-          <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-emerald-600 text-white">
-            <Check className="h-3 w-3" />
-          </span>
-          <span className="truncate">Đặt hàng thành công</span>
-        </div>
-
-        <div
-          className={`hidden sm:block h-0.5 flex-1 max-w-[80px] rounded-full ${
-            isApproved ? 'bg-emerald-500' : 'bg-amber-300'
-          }`}
-        />
-
-        {/* Step 2 */}
-        <div
-          className={`flex items-center gap-2 font-bold ${
-            isApproved ? 'text-emerald-700' : 'text-amber-700'
-          }`}
-        >
-          {isApproved ? (
-            <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-emerald-600 text-white">
-              <Check className="h-3 w-3" />
-            </span>
-          ) : (
-            <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-amber-100 text-amber-700 ring-1 ring-amber-300">
-              <Clock className="h-3 w-3" />
-            </span>
-          )}
-          <span className="truncate">
-            {isApproved ? 'Đã xác nhận đơn' : 'Đang chờ xác nhận'}
-          </span>
-        </div>
-
-        <div
-          className={`hidden sm:block h-0.5 flex-1 max-w-[80px] rounded-full ${
-            isApproved ? 'bg-lumiere-600' : 'bg-stone-200'
-          }`}
-        />
-
-        {/* Step 3 */}
-        <div
-          className={`hidden md:flex items-center gap-2 font-bold ${
-            isApproved ? 'text-lumiere-800' : 'text-stone-400'
-          }`}
-        >
-          <span
-            className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full ${
-              isApproved
-                ? 'bg-lumiere-700 text-white'
-                : 'border border-stone-300 bg-white text-stone-400'
-            }`}
-          >
-            {isApproved ? <Check className="h-3 w-3" /> : <span className="text-[10px]">3</span>}
-          </span>
-          <span className="truncate">
-            {isApproved
-              ? `Đã duyệt & Xuất hóa đơn${invoiceCode ? ` (${invoiceCode})` : ''}`
-              : 'Đã duyệt & Xuất hóa đơn'}
-          </span>
-        </div>
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+        {steps.map((step, idx) => (
+          <div key={step.key} className="flex items-center gap-2 min-w-0">
+            <div
+              className={`flex items-center gap-1.5 font-bold ${
+                step.done
+                  ? step.key === 'SHIPPING' && step.active
+                    ? 'text-sky-700'
+                    : 'text-emerald-700'
+                  : 'text-stone-400'
+              }`}
+            >
+              <span
+                className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full ${
+                  step.done
+                    ? step.key === 'SHIPPING' && step.active
+                      ? 'bg-sky-600 text-white'
+                      : 'bg-emerald-600 text-white'
+                    : 'border border-stone-300 bg-white text-stone-400'
+                }`}
+              >
+                {step.key === 'SHIPPING' && step.active ? (
+                  <Truck className="h-3 w-3" />
+                ) : step.done ? (
+                  <Check className="h-3 w-3" />
+                ) : step.key === 'APPROVED' && rank === 1 ? (
+                  <Clock className="h-3 w-3 text-amber-600" />
+                ) : (
+                  <span className="text-[10px]">{idx + 1}</span>
+                )}
+              </span>
+              <span className="truncate max-w-[160px]">{step.label}</span>
+            </div>
+            {idx < steps.length - 1 && (
+              <div
+                className={`hidden sm:block h-0.5 w-6 lg:w-12 rounded-full ${
+                  rank > idx + 1 ? 'bg-emerald-500' : 'bg-stone-200'
+                }`}
+              />
+            )}
+          </div>
+        ))}
       </div>
     </div>
   );
@@ -117,15 +126,28 @@ function OrderMiniStepper({ status, invoiceCode }) {
 export function OrdersPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const activeStatus = searchParams.get('status') || '';
+  const { addToCart, getItemQuantity } = useCart();
+  const toast = useToast();
 
   const [orders, setOrders] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [reloadTick, setReloadTick] = useState(0);
+  const [cancellingOrder, setCancellingOrder] = useState(null);
+  const [reorderingId, setReorderingId] = useState(null);
 
   const triggerReload = useCallback(() => {
     setReloadTick((prev) => prev + 1);
   }, []);
+
+  const handleReorder = async (order) => {
+    setReorderingId(order.id);
+    try {
+      await reorderOrderItems(order.items, { addToCart, getItemQuantity, toast });
+    } finally {
+      setReorderingId(null);
+    }
+  };
 
   useEffect(() => {
     const controller = new AbortController();
@@ -290,11 +312,12 @@ export function OrdersPage() {
         ) : (
           <div className="space-y-5">
             {orders.map((order) => {
-              const statusInfo =
-                ORDER_STATUS_CONFIG[order.status] || ORDER_STATUS_CONFIG.PENDING;
+              const statusInfo = getOrderStatusMeta(order.status);
+              const paymentStatusInfo = getPaymentStatusMeta(order.payment_status);
               const orderItems = Array.isArray(order.items) ? order.items : [];
               const previewItems = orderItems.slice(0, 2);
               const extraCount = Math.max(0, orderItems.length - previewItems.length);
+              const isReordering = reorderingId === order.id;
 
               return (
                 <article
@@ -323,14 +346,17 @@ export function OrdersPage() {
                       )}
 
                       <span
+                        className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold ${paymentStatusInfo.badgeClass}`}
+                      >
+                        <span className={`h-1.5 w-1.5 rounded-full ${paymentStatusInfo.dotClass}`} />
+                        <span>{paymentStatusInfo.label}</span>
+                      </span>
+
+                      <span
                         className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold ${statusInfo.badgeClass}`}
                       >
                         <span className={`h-1.5 w-1.5 rounded-full ${statusInfo.dotClass}`} />
-                        <span>
-                          {order.status === 'APPROVED'
-                            ? 'Đã duyệt & Xuất hóa đơn'
-                            : statusInfo.label}
-                        </span>
+                        <span>{statusInfo.label}</span>
                       </span>
                     </div>
                   </div>
@@ -402,13 +428,40 @@ export function OrdersPage() {
                       </span>
                     </div>
 
-                    <div className="flex items-center gap-4 ml-auto">
-                      <div className="text-right">
+                    <div className="flex flex-wrap items-center gap-2.5 ml-auto">
+                      <div className="text-right mr-1">
                         <span className="block text-[11px] text-stone-400">Tổng thanh toán</span>
                         <span className="text-lg font-extrabold text-lumiere-700">
                           {formatCurrency(order.total_amount)}
                         </span>
                       </div>
+
+                      {order.status === 'PENDING' && (
+                        <button
+                          type="button"
+                          onClick={() => setCancellingOrder(order)}
+                          className="inline-flex items-center gap-1.5 rounded-full border border-rose-200 bg-white px-4 py-2 text-xs font-bold text-rose-600 hover:border-rose-300 hover:bg-rose-50 transition-colors"
+                        >
+                          <Ban className="h-3.5 w-3.5" />
+                          <span>Hủy đơn hàng</span>
+                        </button>
+                      )}
+
+                      {orderItems.length > 0 && (
+                        <button
+                          type="button"
+                          disabled={isReordering}
+                          onClick={() => handleReorder(order)}
+                          className="inline-flex items-center gap-1.5 rounded-full border border-lumiere-200 bg-lumiere-50 px-4 py-2 text-xs font-bold text-lumiere-800 hover:bg-lumiere-100 disabled:opacity-60 transition-colors"
+                        >
+                          {isReordering ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <RotateCcw className="h-3.5 w-3.5" />
+                          )}
+                          <span>Mua lại</span>
+                        </button>
+                      )}
 
                       <Link
                         to={`/orders/${order.id}`}
@@ -425,6 +478,14 @@ export function OrdersPage() {
           </div>
         )}
       </div>
+
+      {/* Modal Khách hàng tự hủy đơn PENDING */}
+      <CustomerCancelOrderModal
+        isOpen={Boolean(cancellingOrder)}
+        onClose={() => setCancellingOrder(null)}
+        order={cancellingOrder}
+        onCancelled={triggerReload}
+      />
     </div>
   );
 }

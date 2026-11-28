@@ -153,19 +153,18 @@ function createPortalClient(portal) {
       const errorCode = data?.code;
       const requestUrl = String(error.config?.url || '');
 
-      // Không kích hoạt auto-logout khi đang gọi login / register / change-password
-      const isCredentialEndpoint =
-        requestUrl.includes('/auth/login') ||
-        requestUrl.includes('/auth/register') ||
-        requestUrl.includes('/auth/change-password');
+      // Không kích hoạt auto-logout khi đang gọi login / register
+      // (vẫn cho phép auto-logout khi /auth/change-password trả về 401 hết hạn hoặc 403 ACCOUNT_LOCKED;
+      // sai mật khẩu hiện tại trả về 400 nên không bị ảnh hưởng)
+      const isPublicAuthEndpoint =
+        requestUrl.includes('/auth/login') || requestUrl.includes('/auth/register');
 
-      if (!isCredentialEndpoint) {
+      if (!isPublicAuthEndpoint) {
         const isAccountLocked = status === 403 && errorCode === 'ACCOUNT_LOCKED';
-        const isRoleMismatch =
-          status === 403 && (errorCode === 'FORBIDDEN' || errorCode === 'WRONG_PORTAL');
+        const isWrongPortal = status === 403 && errorCode === 'WRONG_PORTAL';
         const isUnauthorized = status === 401;
 
-        if (isAccountLocked || isRoleMismatch || isUnauthorized) {
+        if (isAccountLocked || isWrongPortal || isUnauthorized) {
           const hadSession = Boolean(readPortalSession(portal).token);
           clearPortalSession(portal);
 
@@ -174,13 +173,13 @@ function createPortalClient(portal) {
               errorCode ||
               (isAccountLocked
                 ? 'ACCOUNT_LOCKED'
-                : isRoleMismatch
-                  ? 'FORBIDDEN'
+                : isWrongPortal
+                  ? 'WRONG_PORTAL'
                   : 'UNAUTHORIZED');
 
             const fallbackExpiredMsg = isAccountLocked
               ? 'Tài khoản của bạn đã bị khóa. Vui lòng liên hệ Quản trị viên.'
-              : isRoleMismatch
+              : isWrongPortal
                 ? 'Quyền truy cập phân hệ của tài khoản vừa thay đổi. Vui lòng đăng nhập lại.'
                 : 'Phiên đăng nhập đã hết hạn hoặc mật khẩu vừa thay đổi. Vui lòng đăng nhập lại.';
 

@@ -3,11 +3,14 @@ import {
   AlertTriangle,
   Eye,
   EyeOff,
+  History,
   Loader2,
+  Minus,
   PackagePlus,
   PackageSearch,
   PackageX,
   Pencil,
+  Plus,
   RefreshCw,
   RotateCcw,
   Search,
@@ -18,6 +21,7 @@ import { isCanceledRequest, publicApi, staffApi } from '../../api/clients';
 import { ConfirmModal } from '../../components/common/ConfirmModal';
 import { ProductImage } from '../../components/common/ProductImage';
 import { ProductFormModal } from '../../components/staff/ProductFormModal';
+import { StockMovementsModal } from '../../components/staff/StockMovementsModal';
 import { getStockStatusMeta } from '../../components/staff/staffHelpers';
 import { useToast } from '../../contexts/ToastContext';
 import {
@@ -87,12 +91,21 @@ export function StaffProductsPage() {
   const [products, setProducts] = useState([]);
   const [loading, setLoading] = useState(true);
   const [togglingId, setTogglingId] = useState(null);
+  const [adjustingStockId, setAdjustingStockId] = useState(null);
 
   const [formModalOpen, setFormModalOpen] = useState(false);
   const [editingProduct, setEditingProduct] = useState(null);
 
   const [deletingProduct, setDeletingProduct] = useState(null);
   const [deleteLoading, setDeleteLoading] = useState(false);
+
+  const [stockLedgerOpen, setStockLedgerOpen] = useState(false);
+  const [stockLedgerProduct, setStockLedgerProduct] = useState(null);
+
+  const handleOpenStockLedger = (prod = null) => {
+    setStockLedgerProduct(prod);
+    setStockLedgerOpen(true);
+  };
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -163,6 +176,15 @@ export function StaffProductsPage() {
     const next = new URLSearchParams(searchParams);
     if (val) next.set('stock_filter', val);
     else next.delete('stock_filter');
+
+    // Đồng bộ trạng thái tìm kiếm & sắp xếp hiện tại để useEffect([searchParams]) không ghi đè chỉnh sửa của nhân viên
+    const trimmedSearch = searchInput.trim();
+    if (trimmedSearch) next.set('search', trimmedSearch);
+    else next.delete('search');
+
+    if (sortBy) next.set('sort', sortBy);
+    else next.delete('sort');
+
     setSearchParams(next, { replace: true });
   };
 
@@ -191,9 +213,11 @@ export function StaffProductsPage() {
     const nextStatus = prod.status === 'ACTIVE' ? 'HIDDEN' : 'ACTIVE';
     try {
       setTogglingId(prod.id);
-      const res = await staffApi.put(`/staff/products/${prod.id}`, {
-        status: nextStatus,
-      });
+      const body = { status: nextStatus };
+      if (prod.version !== undefined && prod.version !== null) {
+        body.version = prod.version;
+      }
+      const res = await staffApi.put(`/staff/products/${prod.id}`, body);
       toast.success(
         nextStatus === 'ACTIVE'
           ? `Đã mở bán sản phẩm "${prod.name}" trên cửa hàng trực tuyến.`
@@ -209,8 +233,40 @@ export function StaffProductsPage() {
       toast.error(
         getApiErrorMessage(err, 'Không thể cập nhật trạng thái kinh doanh.')
       );
+      if (err?.response?.status === 409) {
+        fetchProducts();
+      }
     } finally {
       setTogglingId(null);
+    }
+  };
+
+  const handleQuickAdjustStock = async (prod, delta) => {
+    if (delta < 0 && Number(prod.stock_quantity) <= 0) return;
+    try {
+      setAdjustingStockId(prod.id);
+      const res = await staffApi.patch(`/staff/products/${prod.id}/stock`, {
+        delta,
+      });
+      const updated = res.data?.data;
+      setProducts((prev) =>
+        prev.map((item) =>
+          item.id === prod.id
+            ? updated || {
+                ...item,
+                stock_quantity: Math.max(0, Number(item.stock_quantity) + delta),
+              }
+            : item
+        )
+      );
+      toast.success(
+        res.data?.message ||
+          `Đã ${delta > 0 ? 'nhập thêm' : 'giảm'} ${Math.abs(delta)} sản phẩm "${prod.name}".`
+      );
+    } catch (err) {
+      toast.error(getApiErrorMessage(err, 'Không thể điều chỉnh tồn kho nhanh.'));
+    } finally {
+      setAdjustingStockId(null);
     }
   };
 
@@ -275,7 +331,16 @@ export function StaffProductsPage() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => handleOpenStockLedger(null)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200/90 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 shadow-sm hover:border-emerald-300 hover:bg-emerald-50/50 hover:text-emerald-800 transition-colors"
+            >
+              <History className="h-3.5 w-3.5" />
+              <span>Lịch sử kho</span>
+            </button>
+
             <button
               type="button"
               disabled={loading}
@@ -527,16 +592,47 @@ export function StaffProductsPage() {
                       </td>
 
                       <td className="px-4 py-3.5 text-center whitespace-nowrap tabular-nums">
-                        <span
-                          className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold ${stockMeta.badgeClass}`}
-                        >
+                        <div className="inline-flex flex-col items-center gap-1.5">
                           <span
-                            className={`h-1.5 w-1.5 rounded-full ${stockMeta.dotClass}`}
-                          />
-                          <span>
-                            {prod.stock_quantity} • {stockMeta.label}
+                            className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold ${stockMeta.badgeClass}`}
+                          >
+                            <span
+                              className={`h-1.5 w-1.5 rounded-full ${stockMeta.dotClass}`}
+                            />
+                            <span>
+                              {prod.stock_quantity} • {stockMeta.label}
+                            </span>
                           </span>
-                        </span>
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              disabled={
+                                adjustingStockId === prod.id ||
+                                Number(prod.stock_quantity) <= 0
+                              }
+                              onClick={() => handleQuickAdjustStock(prod, -1)}
+                              aria-label={`Giảm 1 tồn kho ${prod.name}`}
+                              title="Giảm nhanh 1 đơn vị tồn kho"
+                              className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-600 hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700 disabled:cursor-not-allowed disabled:opacity-40 transition-colors"
+                            >
+                              <Minus className="h-3 w-3" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={adjustingStockId === prod.id}
+                              onClick={() => handleQuickAdjustStock(prod, 1)}
+                              aria-label={`Tăng 1 tồn kho ${prod.name}`}
+                              title="Nhập nhanh +1 đơn vị tồn kho"
+                              className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-600 hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-700 disabled:cursor-not-allowed disabled:opacity-40 transition-colors"
+                            >
+                              {adjustingStockId === prod.id ? (
+                                <Loader2 className="h-3 w-3 animate-spin" />
+                              ) : (
+                                <Plus className="h-3 w-3" />
+                              )}
+                            </button>
+                          </div>
+                        </div>
                       </td>
 
                       <td className="px-4 py-3.5 text-center whitespace-nowrap">
@@ -560,6 +656,16 @@ export function StaffProductsPage() {
 
                       <td className="px-5 py-3.5 text-right whitespace-nowrap">
                         <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => handleOpenStockLedger(prod)}
+                            className="inline-flex items-center gap-1 rounded-xl border border-slate-200/90 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-600 shadow-sm hover:border-sky-300 hover:bg-sky-50 hover:text-sky-700 transition-colors"
+                            title="Xem lịch sử biến động tồn kho của sản phẩm này"
+                          >
+                            <History className="h-3.5 w-3.5" />
+                            <span>Lịch sử</span>
+                          </button>
+
                           <button
                             type="button"
                             onClick={() => handleOpenEdit(prod)}
@@ -598,6 +704,13 @@ export function StaffProductsPage() {
         categories={categories}
         brands={brands}
         onSaved={() => fetchProducts()}
+      />
+
+      {/* Modal Lịch sử biến động tồn kho */}
+      <StockMovementsModal
+        isOpen={stockLedgerOpen}
+        onClose={() => setStockLedgerOpen(false)}
+        product={stockLedgerProduct}
       />
 
       {/* Modal Xác nhận Xóa / Ngừng hiển thị */}

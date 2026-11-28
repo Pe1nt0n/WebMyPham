@@ -23,7 +23,7 @@ import { Link } from 'react-router-dom';
 import { getApiErrorMessage } from '../../api/clients';
 import { useCustomerAuth } from '../../contexts/PortalAuthContext';
 import { useToast } from '../../contexts/ToastContext';
-import { formatDate } from '../../utils/format';
+import { formatDate, isValidPhone } from '../../utils/format';
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -78,7 +78,7 @@ export function ProfilePage() {
       setProfileError('Địa chỉ email không đúng định dạng.');
       return;
     }
-    if (phone && !/^[0-9+\s.-]{8,15}$/.test(phone)) {
+    if (phone && !isValidPhone(phone)) {
       setProfileError('Số điện thoại không hợp lệ (8–15 chữ số).');
       return;
     }

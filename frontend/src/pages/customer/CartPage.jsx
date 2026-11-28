@@ -23,9 +23,12 @@ import { ProductImage } from '../../components/common/ProductImage';
 import { useCart } from '../../contexts/CartContext';
 import { useCustomerAuth } from '../../contexts/PortalAuthContext';
 import { useToast } from '../../contexts/ToastContext';
-import { formatCurrency } from '../../utils/format';
-
-const GIFT_THRESHOLD = 499000;
+import {
+  calculateShippingFee,
+  formatCurrency,
+  FREE_SHIPPING_THRESHOLD,
+  STANDARD_SHIPPING_FEE,
+} from '../../utils/format';
 
 export function CartPage() {
   const {
@@ -89,8 +92,13 @@ export function CartPage() {
     navigate('/checkout');
   };
 
-  const remainingForGift = Math.max(0, GIFT_THRESHOLD - totalAmount);
-  const giftProgress = Math.min(100, Math.round((totalAmount / GIFT_THRESHOLD) * 100));
+  const remainingForFreeship = Math.max(0, FREE_SHIPPING_THRESHOLD - totalAmount);
+  const freeshipProgress =
+    totalAmount <= 0
+      ? 0
+      : Math.min(100, Math.round((totalAmount / FREE_SHIPPING_THRESHOLD) * 100));
+  const shippingFee = calculateShippingFee(totalAmount);
+  const estimatedTotal = totalAmount + shippingFee;
 
   return (
     <div className="pb-20">
@@ -131,7 +139,7 @@ export function CartPage() {
                 </span>
                 <span>Giỏ hàng</span>
               </li>
-              <span className="h-px w-5 sm:w-8 bg-stone-300" />
+              <li aria-hidden="true" className="h-px w-5 sm:w-8 bg-stone-300" />
               <li className="flex items-center gap-2 font-medium text-stone-400">
                 <span className="flex h-7 w-7 items-center justify-center rounded-full border border-stone-300 bg-white text-xs font-bold text-stone-400">
                   2
@@ -139,7 +147,7 @@ export function CartPage() {
                 <span className="hidden sm:inline">Thông tin giao nhận</span>
                 <span className="sm:hidden">Giao nhận</span>
               </li>
-              <span className="h-px w-5 sm:w-8 bg-stone-200" />
+              <li aria-hidden="true" className="h-px w-5 sm:w-8 bg-stone-200" />
               <li className="flex items-center gap-2 font-medium text-stone-400">
                 <span className="flex h-7 w-7 items-center justify-center rounded-full border border-stone-300 bg-white text-xs font-bold text-stone-400">
                   3
@@ -209,34 +217,38 @@ export function CartPage() {
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
             {/* Left Column: Gift Progress + Cart Items */}
             <div className="lg:col-span-8 space-y-4">
-              {/* Beauty Club Exclusive Gift & Express Shipping Progress Bar */}
+              {/* Freeship Progress Bar */}
               <div className="rounded-2xl border border-champagne-200 bg-gradient-to-r from-champagne-50/90 via-white to-lumiere-50/60 p-4 sm:px-5 space-y-2.5">
                 <div className="flex items-center justify-between gap-2 text-xs sm:text-sm">
                   <span className="inline-flex items-center gap-2 font-semibold text-stone-800">
-                    <Gift className="h-4 w-4 text-lumiere-700 shrink-0" />
-                    {remainingForGift === 0 ? (
-                      <span>
-                        Chúc mừng! Đơn hàng được <strong>Giao nhanh ưu tiên</strong> &amp; tặng kèm{' '}
-                        <strong>Bộ Sample Dược Mỹ Phẩm Pháp</strong>.
+                    <Truck className="h-4 w-4 text-lumiere-700 shrink-0" />
+                    {remainingForFreeship === 0 ? (
+                      <span className="text-emerald-800">
+                        <strong>Đơn hàng đã đạt miễn phí vận chuyển!</strong> (Tiết kiệm{' '}
+                        {formatCurrency(STANDARD_SHIPPING_FEE)})
                       </span>
                     ) : (
                       <span>
                         Mua thêm{' '}
                         <strong className="text-lumiere-700">
-                          {formatCurrency(remainingForGift)}
+                          {formatCurrency(remainingForFreeship)}
                         </strong>{' '}
-                        để nhận thêm <strong>Bộ Sample Dưỡng Da Cao Cấp</strong> miễn phí!
+                        để được <strong>miễn phí vận chuyển {formatCurrency(STANDARD_SHIPPING_FEE)}</strong>
                       </span>
                     )}
                   </span>
                   <span className="text-xs font-bold text-lumiere-800 shrink-0">
-                    {giftProgress}%
+                    {freeshipProgress}%
                   </span>
                 </div>
                 <div className="h-1.5 w-full overflow-hidden rounded-full bg-champagne-200/60">
                   <div
-                    className="h-full rounded-full bg-gradient-to-r from-lumiere-600 to-champagne-600 transition-all duration-500"
-                    style={{ width: `${giftProgress}%` }}
+                    className={`h-full rounded-full transition-all duration-500 ${
+                      remainingForFreeship === 0
+                        ? 'bg-emerald-600'
+                        : 'bg-gradient-to-r from-lumiere-600 to-champagne-600'
+                    }`}
+                    style={{ width: `${freeshipProgress}%` }}
                   />
                 </div>
               </div>
@@ -419,18 +431,24 @@ export function CartPage() {
                   </div>
                   <div className="flex items-center justify-between text-stone-600">
                     <span>Phí vận chuyển tiêu chuẩn</span>
-                    <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-bold text-emerald-700">
-                      Miễn phí
-                    </span>
+                    {shippingFee === 0 ? (
+                      <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-bold text-emerald-700">
+                        Miễn phí (0 ₫)
+                      </span>
+                    ) : (
+                      <span className="font-bold text-stone-900">{formatCurrency(shippingFee)}</span>
+                    )}
                   </div>
 
                   <div className="border-t border-stone-100 pt-4 flex items-baseline justify-between">
                     <span className="text-base font-bold text-stone-950">Tổng thanh toán</span>
                     <div className="text-right">
                       <span className="block text-2xl font-extrabold text-lumiere-700">
-                        {formatCurrency(totalAmount)}
+                        {formatCurrency(estimatedTotal)}
                       </span>
-                      <span className="text-[11px] text-stone-400">Đã bao gồm thuế VAT</span>
+                      <span className="text-[11px] text-stone-400">
+                        Có thể nhập mã giảm giá ở bước thanh toán
+                      </span>
                     </div>
                   </div>
                 </div>

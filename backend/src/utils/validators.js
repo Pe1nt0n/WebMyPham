@@ -8,7 +8,17 @@ const AppError = require('./AppError');
 const USERNAME_REGEX = /^[a-zA-Z0-9._-]{3,50}$/;
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const SAFE_HTTP_URL_REGEX = /^https?:\/\/\S+$/i;
+const SAFE_LOCAL_UPLOAD_URL_REGEX = /^\/uploads\/products\/[a-zA-Z0-9._-]+$/;
 const MAX_BCRYPT_BYTES = 72;
+
+/**
+ * Kiểm tra đường dẫn hình ảnh sản phẩm hợp lệ:
+ * - Chấp nhận URL HTTP/HTTPS hoặc đường dẫn ảnh tải lên nội bộ (/uploads/products/<filename>)
+ */
+function isValidProductImageUrl(url) {
+  if (typeof url !== 'string') return false;
+  return SAFE_HTTP_URL_REGEX.test(url) || SAFE_LOCAL_UPLOAD_URL_REGEX.test(url);
+}
 
 /**
  * Kiểm tra mật khẩu đầu vào chuẩn bảo mật bcryptjs:
@@ -189,6 +199,103 @@ function escapeLikeKeyword(rawSearch, maxLength = 200) {
 }
 
 /**
+ * Kiểm tra định dạng số điện thoại hợp lệ:
+ * - Chỉ cho phép chữ số, khoảng trắng, dấu chấm '.', gạch ngang '-', ngoặc đơn '()' và dấu '+' ở đầu
+ * - Sau khi bỏ ký tự phân cách & dấu '+' ở đầu, phải có từ 8 đến 15 chữ số (chặn 'abc', '--------', '1')
+ */
+function validatePhoneNumber(raw, fieldLabel = 'Số điện thoại', { required = false, errors = null } = {}) {
+  const value = required
+    ? readRequiredString(raw, fieldLabel, 20, errors)
+    : readOptionalString(raw, fieldLabel, 20, errors);
+
+  if (!value) {
+    return required ? '' : null;
+  }
+
+  const allowedCharsRegex = /^\+?[\d\s.\-()]+$/;
+  const digitsOnly = value.replace(/[\s.\-()]/g, '').replace(/^\+/, '');
+
+  if (!allowedCharsRegex.test(value) || !/^\d{8,15}$/.test(digitsOnly)) {
+    const msg = `${fieldLabel} không hợp lệ (phải gồm 8–15 chữ số và không chứa ký tự lạ).`;
+    if (errors) {
+      errors.push(msg);
+      return value;
+    }
+    throw new AppError(400, 'VALIDATION_ERROR', msg);
+  }
+
+  return value;
+}
+
+/**
+ * Phân tích mã định danh nguyên dương nghiêm ngặt từ req.params.id (chỉ chấp nhận chữ số thập phân /^\d+$/)
+ * Chặn các chuỗi hex như '0x1', số âm, số thực, hoặc vượt quá phạm vi INT32
+ */
+function parseStrictPositiveId(raw, notFoundMessage = 'Mã định danh không hợp lệ.') {
+  if (typeof raw !== 'string' && typeof raw !== 'number') {
+    throw new AppError(404, 'NOT_FOUND', notFoundMessage);
+  }
+  const str = String(raw).trim();
+  if (!/^\d+$/.test(str)) {
+    throw new AppError(404, 'NOT_FOUND', notFoundMessage);
+  }
+  const id = Number(str);
+  if (!Number.isSafeInteger(id) || id <= 0 || id > 2147483647) {
+    throw new AppError(404, 'NOT_FOUND', notFoundMessage);
+  }
+  return id;
+}
+
+/**
+ * Đọc tham số phân trang tùy chọn (?page=&limit=) tương thích ngược 100%:
+ * - Nếu không truyền cả page và limit -> trả isPaginated: false (trả toàn bộ bản ghi như cũ)
+ * - Nếu có truyền page hoặc limit -> validate page >= 1 (mặc định 1), limit 1..100 (mặc định 20)
+ */
+function parsePaginationParams(query = {}) {
+  const hasPage = query.page !== undefined && String(query.page).trim() !== '';
+  const hasLimit = query.limit !== undefined && String(query.limit).trim() !== '';
+
+  if (!hasPage && !hasLimit) {
+    return { isPaginated: false, page: 1, limit: null, offset: 0 };
+  }
+
+  const page = hasPage
+    ? parseBoundedInt(query.page, 'Số trang (page)', { min: 1, max: 1000000 })
+    : 1;
+  const limit = hasLimit
+    ? parseBoundedInt(query.limit, 'Số bản ghi mỗi trang (limit)', { min: 1, max: 100 })
+    : 20;
+
+  return {
+    isPaginated: true,
+    page,
+    limit,
+    offset: (page - 1) * limit,
+  };
+}
+
+/**
+ * Đóng gói metadata phân trang chuẩn { page, limit, total, total_pages }
+ */
+function buildPaginationMeta(total, pagination) {
+  const safeTotal = Number(total) || 0;
+  if (pagination && pagination.isPaginated) {
+    return {
+      page: pagination.page,
+      limit: pagination.limit,
+      total: safeTotal,
+      total_pages: safeTotal > 0 ? Math.ceil(safeTotal / pagination.limit) : 0,
+    };
+  }
+  return {
+    page: 1,
+    limit: safeTotal,
+    total: safeTotal,
+    total_pages: safeTotal > 0 ? 1 : 0,
+  };
+}
+
+/**
  * Thực thi rollback an toàn trong khối catch của Transaction (không làm mất lỗi gốc nếu socket DB đứt)
  */
 async function safeRollback(connection) {
@@ -204,13 +311,19 @@ module.exports = {
   USERNAME_REGEX,
   EMAIL_REGEX,
   SAFE_HTTP_URL_REGEX,
+  SAFE_LOCAL_UPLOAD_URL_REGEX,
+  isValidProductImageUrl,
   MAX_BCRYPT_BYTES,
   getPasswordValidationError,
   readRequiredString,
   readOptionalString,
+  validatePhoneNumber,
   isNumericPrimitiveInput,
   parseFiniteNumber,
   parseBoundedInt,
+  parseStrictPositiveId,
+  parsePaginationParams,
+  buildPaginationMeta,
   escapeLikeKeyword,
   safeRollback,
 };

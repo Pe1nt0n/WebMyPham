@@ -30,3 +30,7 @@ yarn-error.log*
 Thumbs.db
 .vscode/
 .idea/
+
+# Uploaded product images (keep folder tracked via .gitkeep)
+backend/uploads/products/*
+!backend/uploads/products/.gitkeep

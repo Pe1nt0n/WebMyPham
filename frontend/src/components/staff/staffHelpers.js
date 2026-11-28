@@ -1,4 +1,38 @@
-import { formatDate, isoToDDMMYYYY } from '../../utils/format.js';
+import {
+  formatDate,
+  getOrderStatusMeta,
+  getPaymentStatusMeta,
+  isoToDDMMYYYY,
+} from '../../utils/format.js';
+
+/**
+ * Nhãn trạng thái đơn hàng thương mại dùng thống nhất trên Phân hệ Nhân viên
+ */
+export const STAFF_ORDER_STATUS_LABELS = {
+  PENDING: 'Chờ xác nhận',
+  APPROVED: 'Đã duyệt & Xuất kho',
+  SHIPPING: 'Đang giao hàng',
+  DELIVERED: 'Đã giao hàng',
+  CANCELLED: 'Đã hủy',
+};
+
+/**
+ * Lấy metadata trạng thái đơn hàng cho Staff (kèm nhãn thương mại)
+ */
+export function getStaffOrderStatusMeta(status) {
+  const base = getOrderStatusMeta(status);
+  return {
+    ...base,
+    label: STAFF_ORDER_STATUS_LABELS[status] || base.label,
+  };
+}
+
+/**
+ * Lấy metadata trạng thái thanh toán cho Staff
+ */
+export function getStaffPaymentStatusMeta(paymentStatus) {
+  return getPaymentStatusMeta(paymentStatus);
+}
 
 const DIGITS = ['không', 'một', 'hai', 'ba', 'bốn', 'năm', 'sáu', 'bảy', 'tám', 'chín'];
 const GROUP_UNITS = ['', 'nghìn', 'triệu', 'tỷ', 'nghìn tỷ', 'triệu tỷ'];
@@ -148,12 +182,13 @@ export function getQuickDateRangeVN(presetKey) {
     return { fromVN: '', toVN: '', fromISO: '', toISO: '' };
   }
 
-  if (presetKey === 'year_2026') {
+  if (presetKey === 'current_year' || presetKey === 'year_2026') {
+    const y = now.getFullYear();
     return {
-      fromVN: '01/01/2026',
-      toVN: '31/12/2026',
-      fromISO: '2026-01-01',
-      toISO: '2026-12-31',
+      fromVN: `01/01/${y}`,
+      toVN: `31/12/${y}`,
+      fromISO: `${y}-01-01`,
+      toISO: `${y}-12-31`,
     };
   }
 
@@ -189,6 +224,37 @@ export function getQuickDateRangeVN(presetKey) {
   }
 
   return { fromVN: '', toVN: '', fromISO: '', toISO: '' };
+}
+
+/**
+ * Tạo danh sách mốc thời gian động (3 tháng gần nhất & năm hiện tại) cho trang Hóa đơn bán lẻ
+ */
+export function getRecentInvoiceDateShortcuts() {
+  const now = new Date();
+  const currentYear = now.getFullYear();
+  const pad = (n) => String(n).padStart(2, '0');
+
+  const monthShortcuts = [-2, -1, 0].map((offset) => {
+    const target = new Date(currentYear, now.getMonth() + offset, 1);
+    const y = target.getFullYear();
+    const m = target.getMonth() + 1;
+    const lastDay = new Date(y, m, 0).getDate();
+    return {
+      label: `Tháng ${pad(m)}/${y}`,
+      fromVN: `01/${pad(m)}/${y}`,
+      toVN: `${pad(lastDay)}/${pad(m)}/${y}`,
+    };
+  });
+
+  return [
+    { label: 'Tất cả chứng từ', fromVN: '', toVN: '' },
+    ...monthShortcuts,
+    {
+      label: `Năm ${currentYear}`,
+      fromVN: `01/01/${currentYear}`,
+      toVN: `31/12/${currentYear}`,
+    },
+  ];
 }
 
 /**

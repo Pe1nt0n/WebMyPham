@@ -7,11 +7,18 @@ import {
   useRef,
   useState,
 } from 'react';
-import { isCanceledRequest, publicApi, STORAGE_KEYS } from '../api/clients';
+import {
+  customerApi,
+  isCanceledRequest,
+  publicApi,
+  STORAGE_KEYS,
+} from '../api/clients';
 import { formatCurrency } from '../utils/format';
+import { useCustomerAuth } from './PortalAuthContext';
 import { useToast } from './ToastContext';
 
 const CartContext = createContext(null);
+const GUEST_CART_FLAG_KEY = 'lumiere_cart_guest';
 
 function normalizeCartItem(raw) {
   if (!raw || typeof raw !== 'object') return null;
@@ -60,12 +67,37 @@ function readCartFromStorage() {
   }
 }
 
+function extractServerCartItems(response) {
+  const payload = response?.data?.data ?? response?.data;
+  const rawList = Array.isArray(payload)
+    ? payload
+    : Array.isArray(payload?.items)
+      ? payload.items
+      : [];
+  return rawList.map(normalizeCartItem).filter(Boolean);
+}
+
+function toServerCartPayload(list) {
+  return {
+    items: (Array.isArray(list) ? list : [])
+      .map((item) => ({
+        product_id: Number(item.id ?? item.product_id),
+        quantity: Math.max(1, Math.floor(Number(item.quantity ?? 1) || 1)),
+      }))
+      .filter((item) => Number.isFinite(item.product_id) && item.product_id > 0),
+  };
+}
+
 export function CartProvider({ children }) {
   const toast = useToast();
+  const { isAuthenticated, user, loading: authLoading } = useCustomerAuth();
+
   const [items, setItems] = useState(readCartFromStorage);
   const [syncing, setSyncing] = useState(false);
   const [syncNotices, setSyncNotices] = useState([]);
   const itemsRef = useRef(items);
+  const syncedUserIdRef = useRef(null);
+  const mutationSeqRef = useRef(0);
 
   useEffect(() => {
     itemsRef.current = items;
@@ -73,10 +105,10 @@ export function CartProvider({ children }) {
     window.localStorage.setItem(STORAGE_KEYS.CART, JSON.stringify(items));
   }, [items]);
 
-  // Đồng bộ giỏ hàng giữa nhiều tab trình duyệt của Khách hàng
+  // Đồng bộ giỏ hàng giữa nhiều tab trình duyệt (chế độ khách vãng lai)
   useEffect(() => {
     const handleStorage = (event) => {
-      if (event.key === STORAGE_KEYS.CART) {
+      if (event.key === STORAGE_KEYS.CART && !isAuthenticated) {
         const next = readCartFromStorage();
         itemsRef.current = next;
         setItems(next);
@@ -84,7 +116,126 @@ export function CartProvider({ children }) {
     };
     window.addEventListener('storage', handleStorage);
     return () => window.removeEventListener('storage', handleStorage);
-  }, []);
+  }, [isAuthenticated]);
+
+  const markGuestCartDirty = useCallback(() => {
+    if (typeof window === 'undefined') return;
+    if (!isAuthenticated) {
+      window.localStorage.setItem(GUEST_CART_FLAG_KEY, '1');
+    }
+  }, [isAuthenticated]);
+
+  const persistToServer = useCallback(
+    async (nextItems) => {
+      if (!isAuthenticated) return;
+      const seq = ++mutationSeqRef.current;
+
+      try {
+        if (!Array.isArray(nextItems) || nextItems.length === 0) {
+          await customerApi.delete('/cart', { _silentAuthCheck: true });
+          return;
+        }
+
+        const res = await customerApi.put('/cart', toServerCartPayload(nextItems), {
+          _silentAuthCheck: true,
+        });
+        if (seq !== mutationSeqRef.current) return;
+
+        const serverItems = extractServerCartItems(res);
+        itemsRef.current = serverItems;
+        setItems(serverItems);
+      } catch {
+        // Giữ trạng thái local hiện tại nếu mạng chập chờn
+      }
+    },
+    [isAuthenticated]
+  );
+
+  // Đồng bộ giỏ hàng Server khi Khách hàng đăng nhập hoặc đăng xuất
+  useEffect(() => {
+    if (authLoading) return undefined;
+
+    if (!isAuthenticated || !user?.id) {
+      // Nếu vừa đăng xuất khỏi tài khoản Khách hàng, làm sạch giỏ cũ để không lộ giỏ giữa các tài khoản
+      if (syncedUserIdRef.current !== null) {
+        syncedUserIdRef.current = null;
+        mutationSeqRef.current += 1;
+        itemsRef.current = [];
+        setItems([]);
+        setSyncNotices([]);
+        if (typeof window !== 'undefined') {
+          window.localStorage.removeItem(STORAGE_KEYS.CART);
+          window.localStorage.removeItem(GUEST_CART_FLAG_KEY);
+        }
+      }
+      return undefined;
+    }
+
+    if (syncedUserIdRef.current === user.id) {
+      return undefined;
+    }
+
+    const controller = new AbortController();
+    const seq = ++mutationSeqRef.current;
+
+    const hydrateAndMergeServerCart = async () => {
+      setSyncing(true);
+      try {
+        const hasGuestDraft =
+          typeof window !== 'undefined' &&
+          window.localStorage.getItem(GUEST_CART_FLAG_KEY) === '1';
+        const guestItems = hasGuestDraft ? readCartFromStorage() : [];
+
+        const getRes = await customerApi.get('/cart', {
+          signal: controller.signal,
+          _silentAuthCheck: true,
+        });
+        if (seq !== mutationSeqRef.current) return;
+
+        const serverItems = extractServerCartItems(getRes);
+
+        if (guestItems.length > 0) {
+          const mergedMap = new Map();
+          for (const sItem of serverItems) {
+            mergedMap.set(sItem.id, sItem.quantity);
+          }
+          for (const gItem of guestItems) {
+            mergedMap.set(gItem.id, (mergedMap.get(gItem.id) || 0) + gItem.quantity);
+          }
+
+          const mergedPayload = Array.from(mergedMap.entries()).map(
+            ([product_id, quantity]) => ({ product_id, quantity })
+          );
+
+          const putRes = await customerApi.put(
+            '/cart',
+            { items: mergedPayload },
+            { signal: controller.signal, _silentAuthCheck: true }
+          );
+          if (seq !== mutationSeqRef.current) return;
+
+          const mergedItems = extractServerCartItems(putRes);
+          itemsRef.current = mergedItems;
+          setItems(mergedItems);
+        } else {
+          itemsRef.current = serverItems;
+          setItems(serverItems);
+        }
+
+        if (typeof window !== 'undefined') {
+          window.localStorage.removeItem(GUEST_CART_FLAG_KEY);
+        }
+        syncedUserIdRef.current = user.id;
+      } catch (err) {
+        if (isCanceledRequest(err)) return;
+      } finally {
+        setSyncing(false);
+      }
+    };
+
+    hydrateAndMergeServerCart();
+    return () => controller.abort();
+  }, [authLoading, isAuthenticated, user?.id]);
 
   const dismissSyncNotices = useCallback(() => {
     setSyncNotices([]);
@@ -98,8 +249,7 @@ export function CartProvider({ children }) {
    */
   const syncCart = useCallback(
     async ({ silent = false, signal } = {}) => {
-      const snapshot = itemsRef.current;
-      if (!Array.isArray(snapshot) || snapshot.length === 0) {
+      if (!Array.isArray(itemsRef.current) || itemsRef.current.length === 0) {
         return {
           ok: true,
           hasChanges: false,
@@ -111,12 +261,7 @@ export function CartProvider({ children }) {
         };
       }
 
-      setSyncing(true);
-      try {
-        const res = await publicApi.get('/products', { signal });
-        const liveProducts = Array.isArray(res.data?.data) ? res.data.data : [];
-        const liveMap = new Map(liveProducts.map((prod) => [Number(prod.id), prod]));
-
+      const mergeWithLiveProducts = (currentItems, liveMap) => {
         const nextItems = [];
         const notices = [];
         let priceChanged = false;
@@ -124,7 +269,7 @@ export function CartProvider({ children }) {
         let removedCount = 0;
         let silentMetadataUpdated = false;
 
-        for (const cartItem of snapshot) {
+        for (const cartItem of currentItems) {
           const live = liveMap.get(Number(cartItem.id));
 
           if (!live || live.status !== 'ACTIVE') {
@@ -192,15 +337,41 @@ export function CartProvider({ children }) {
         }
 
         const hasChanges = notices.length > 0;
-        if (hasChanges || silentMetadataUpdated) {
-          itemsRef.current = nextItems;
-          setItems(nextItems);
-        }
+        return {
+          items: nextItems,
+          notices,
+          hasChanges,
+          priceChanged,
+          stockChanged,
+          removedCount,
+          changed: hasChanges || silentMetadataUpdated,
+        };
+      };
 
-        if (hasChanges) {
-          setSyncNotices(notices);
+      setSyncing(true);
+      try {
+        const res = await publicApi.get('/products', { signal });
+        const liveProducts = Array.isArray(res.data?.data) ? res.data.data : [];
+        const liveMap = new Map(liveProducts.map((prod) => [Number(prod.id), prod]));
+
+        const latestOutcome = mergeWithLiveProducts(itemsRef.current, liveMap);
+
+        setItems((prevItems) => {
+          const merged = mergeWithLiveProducts(prevItems, liveMap);
+          if (!merged.changed) {
+            return prevItems;
+          }
+          itemsRef.current = merged.items;
+          return merged.items;
+        });
+
+        if (latestOutcome.hasChanges) {
+          setSyncNotices(latestOutcome.notices);
+          if (isAuthenticated) {
+            persistToServer(latestOutcome.items);
+          }
           if (!silent) {
-            toast.warning(notices[0], {
+            toast.warning(latestOutcome.notices[0], {
               title: 'Đã cập nhật giỏ hàng theo kho thực tế',
               duration: 5000,
             });
@@ -209,12 +380,12 @@ export function CartProvider({ children }) {
 
         return {
           ok: true,
-          hasChanges,
-          priceChanged,
-          stockChanged,
-          removedCount,
-          notices,
-          items: nextItems,
+          hasChanges: latestOutcome.hasChanges,
+          priceChanged: latestOutcome.priceChanged,
+          stockChanged: latestOutcome.stockChanged,
+          removedCount: latestOutcome.removedCount,
+          notices: latestOutcome.notices,
+          items: latestOutcome.items,
         };
       } catch (err) {
         if (isCanceledRequest(err)) {
@@ -242,12 +413,9 @@ export function CartProvider({ children }) {
         setSyncing(false);
       }
     },
-    [toast]
+    [isAuthenticated, persistToServer, toast]
   );
 
-  /**
-   * Lấy số lượng hiện đang nằm trong giỏ của 1 sản phẩm
-   */
   const getItemQuantity = useCallback(
     (productId) => {
       const targetId = Number(productId);
@@ -257,10 +425,6 @@ export function CartProvider({ children }) {
     [items]
   );
 
-  /**
-   * Thêm sản phẩm vào giỏ hàng (Ràng buộc chặt tổng số lượng <= product.stock_quantity)
-   * @returns {{ ok: boolean, code?: string, message: string, quantity?: number }}
-   */
   const addToCart = useCallback(
     (product, qty = 1, options = {}) => {
       const silent = Boolean(options?.silent);
@@ -288,7 +452,8 @@ export function CartProvider({ children }) {
         return { ok: false, code: 'OUT_OF_STOCK', message, availableStock: 0 };
       }
 
-      const existing = items.find((item) => item.id === productId);
+      const currentList = itemsRef.current;
+      const existing = currentList.find((item) => item.id === productId);
       const currentQty = existing ? existing.quantity : 0;
       const nextTotalQty = currentQty + requestedQty;
 
@@ -315,14 +480,15 @@ export function CartProvider({ children }) {
         quantity: nextTotalQty,
       });
 
-      setItems((prev) => {
-        const existsInPrev = prev.some((i) => i.id === productId);
-        const updated = existsInPrev
-          ? prev.map((i) => (i.id === productId ? normalized : i))
-          : [...prev, normalized];
-        itemsRef.current = updated;
-        return updated;
-      });
+      const existsInCurrent = currentList.some((i) => i.id === productId);
+      const updated = existsInCurrent
+        ? currentList.map((i) => (i.id === productId ? normalized : i))
+        : [...currentList, normalized];
+
+      itemsRef.current = updated;
+      setItems(updated);
+      markGuestCartDirty();
+      persistToServer(updated);
 
       return {
         ok: true,
@@ -331,19 +497,15 @@ export function CartProvider({ children }) {
         item: normalized,
       };
     },
-    [items, toast]
+    [markGuestCartDirty, persistToServer, toast]
   );
 
-  /**
-   * Cập nhật số lượng của 1 mặt hàng trong giỏ:
-   * - Nếu qty <= 0: xóa mặt hàng khỏi giỏ
-   * - Nếu qty > stock_quantity: chặn vượt tồn kho, giữ ở mức tối đa stock_quantity và cảnh báo
-   */
   const updateQuantity = useCallback(
     (productId, qty, options = {}) => {
       const silent = Boolean(options?.silent);
       const targetId = Number(productId);
-      const existing = items.find((item) => item.id === targetId);
+      const currentList = itemsRef.current;
+      const existing = currentList.find((item) => item.id === targetId);
 
       if (!existing) {
         return {
@@ -363,11 +525,11 @@ export function CartProvider({ children }) {
       }
 
       if (parsedQty <= 0) {
-        setItems((prev) => {
-          const updated = prev.filter((item) => item.id !== targetId);
-          itemsRef.current = updated;
-          return updated;
-        });
+        const updated = currentList.filter((item) => item.id !== targetId);
+        itemsRef.current = updated;
+        setItems(updated);
+        markGuestCartDirty();
+        persistToServer(updated);
         return {
           ok: true,
           removed: true,
@@ -381,11 +543,11 @@ export function CartProvider({ children }) {
       if (maxStock <= 0) {
         const message = `Sản phẩm "${existing.name}" hiện đã hết hàng trong kho.`;
         if (!silent) toast.warning(message);
-        setItems((prev) => {
-          const updated = prev.filter((item) => item.id !== targetId);
-          itemsRef.current = updated;
-          return updated;
-        });
+        const updated = currentList.filter((item) => item.id !== targetId);
+        itemsRef.current = updated;
+        setItems(updated);
+        markGuestCartDirty();
+        persistToServer(updated);
         return {
           ok: false,
           code: 'OUT_OF_STOCK',
@@ -399,15 +561,15 @@ export function CartProvider({ children }) {
         if (!silent) toast.warning(message);
 
         if (existing.quantity !== maxStock) {
-          setItems((prev) => {
-            const updated = prev.map((item) =>
-              item.id === targetId
-                ? { ...item, quantity: maxStock, subtotal: item.price * maxStock }
-                : item
-            );
-            itemsRef.current = updated;
-            return updated;
-          });
+          const updated = currentList.map((item) =>
+            item.id === targetId
+              ? { ...item, quantity: maxStock, subtotal: item.price * maxStock }
+              : item
+          );
+          itemsRef.current = updated;
+          setItems(updated);
+          markGuestCartDirty();
+          persistToServer(updated);
         }
 
         return {
@@ -419,15 +581,15 @@ export function CartProvider({ children }) {
         };
       }
 
-      setItems((prev) => {
-        const updated = prev.map((item) =>
-          item.id === targetId
-            ? { ...item, quantity: parsedQty, subtotal: item.price * parsedQty }
-            : item
-        );
-        itemsRef.current = updated;
-        return updated;
-      });
+      const updated = currentList.map((item) =>
+        item.id === targetId
+          ? { ...item, quantity: parsedQty, subtotal: item.price * parsedQty }
+          : item
+      );
+      itemsRef.current = updated;
+      setItems(updated);
+      markGuestCartDirty();
+      persistToServer(updated);
 
       return {
         ok: true,
@@ -435,29 +597,33 @@ export function CartProvider({ children }) {
         message: 'Đã cập nhật số lượng sản phẩm.',
       };
     },
-    [items, toast]
+    [markGuestCartDirty, persistToServer, toast]
   );
 
-  /**
-   * Xóa 1 sản phẩm khỏi giỏ hàng
-   */
-  const removeFromCart = useCallback((productId) => {
-    const targetId = Number(productId);
-    setItems((prev) => {
-      const updated = prev.filter((item) => item.id !== targetId);
+  const removeFromCart = useCallback(
+    (productId) => {
+      const targetId = Number(productId);
+      const updated = itemsRef.current.filter((item) => item.id !== targetId);
       itemsRef.current = updated;
-      return updated;
-    });
-  }, []);
+      setItems(updated);
+      markGuestCartDirty();
+      persistToServer(updated);
+    },
+    [markGuestCartDirty, persistToServer]
+  );
 
-  /**
-   * Làm trống toàn bộ giỏ hàng (sau khi đặt hàng thành công)
-   */
   const clearCart = useCallback(() => {
     itemsRef.current = [];
     setItems([]);
     setSyncNotices([]);
-  }, []);
+    if (typeof window !== 'undefined') {
+      window.localStorage.removeItem(GUEST_CART_FLAG_KEY);
+    }
+    if (isAuthenticated) {
+      mutationSeqRef.current += 1;
+      customerApi.delete('/cart', { _silentAuthCheck: true }).catch(() => {});
+    }
+  }, [isAuthenticated]);
 
   const totalItems = useMemo(
     () => items.reduce((sum, item) => sum + item.quantity, 0),

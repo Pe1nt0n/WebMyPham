@@ -575,28 +575,28 @@ export function AdminUsersPage() {
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="min-w-full divide-y divide-slate-200/80 text-left text-sm">
+            <table className="w-full divide-y divide-slate-200/80 text-left text-xs sm:text-sm">
               <thead className="bg-slate-50/90 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
                 <tr>
-                  <th scope="col" className="px-4 py-3.5 w-16">
+                  <th scope="col" className="px-3 py-3 w-12">
                     Mã
                   </th>
-                  <th scope="col" className="px-4 py-3.5">
+                  <th scope="col" className="px-3 py-3">
                     Người dùng &amp; Tài khoản
                   </th>
-                  <th scope="col" className="px-4 py-3.5">
+                  <th scope="col" className="px-3 py-3">
                     Thông tin Liên hệ
                   </th>
-                  <th scope="col" className="px-4 py-3.5">
-                    Vai trò &amp; Phạm vi
+                  <th scope="col" className="px-3 py-3">
+                    Vai trò
                   </th>
-                  <th scope="col" className="px-4 py-3.5">
+                  <th scope="col" className="px-3 py-3">
                     Trạng thái
                   </th>
-                  <th scope="col" className="px-4 py-3.5">
-                    Ngày khởi tạo
+                  <th scope="col" className="px-3 py-3">
+                    Ngày tạo
                   </th>
-                  <th scope="col" className="px-4 py-3.5 text-right">
+                  <th scope="col" className="px-3 py-3 text-right">
                     Quản trị tài khoản
                   </th>
                 </tr>
@@ -625,33 +625,33 @@ export function AdminUsersPage() {
                             : 'hover:bg-slate-50/80'
                       }`}
                     >
-                      <td className="whitespace-nowrap px-4 py-4 align-top font-mono text-xs font-semibold text-slate-500 tabular-nums">
+                      <td className="whitespace-nowrap px-3 py-3 align-top font-mono text-xs font-semibold text-slate-500 tabular-nums">
                         #{u.id}
                       </td>
 
-                      <td className="px-4 py-4 align-top">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-semibold text-slate-900">
+                      <td className="px-3 py-3 align-top max-w-[180px]">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-semibold text-slate-900 leading-snug">
                             {u.full_name}
                           </span>
                           {isSelf && (
-                            <span className="inline-flex items-center gap-1 rounded-full bg-indigo-600 px-2 py-0.5 text-[10px] font-semibold text-white">
-                              <ShieldCheck className="h-3 w-3" />
-                              Phiên hiện tại
+                            <span className="inline-flex items-center gap-1 rounded-full bg-indigo-600 px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                              <ShieldCheck className="h-2.5 w-2.5" />
+                              Hiện tại
                             </span>
                           )}
                         </div>
-                        <div className="mt-1 flex items-center gap-2">
-                          <span className="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-xs font-medium text-slate-700 ring-1 ring-inset ring-slate-200/80">
+                        <div className="mt-1 flex items-center gap-1.5">
+                          <span className="rounded-md bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] font-medium text-slate-700 ring-1 ring-inset ring-slate-200/80">
                             @{u.username}
                           </span>
                         </div>
                       </td>
 
-                      <td className="px-4 py-4 align-top text-xs text-slate-600 space-y-1 max-w-xs">
+                      <td className="px-3 py-3 align-top text-xs text-slate-600 space-y-1 max-w-[205px]">
                         <div className="flex items-center gap-1.5 truncate">
                           <Mail className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-                          <span className="truncate font-medium text-slate-700">
+                          <span className="truncate font-medium text-slate-700" title={u.email}>
                             {u.email}
                           </span>
                         </div>
@@ -669,25 +669,25 @@ export function AdminUsersPage() {
                         )}
                       </td>
 
-                      <td className="whitespace-nowrap px-4 py-4 align-top">
-                        <div className="flex flex-col items-start gap-1">
+                      <td className="whitespace-nowrap px-3 py-3 align-top">
+                        <div className="flex flex-col items-start gap-0.5">
                           <span
-                            className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold ${roleCfg.badgeClass}`}
+                            className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-semibold ${roleCfg.badgeClass}`}
                           >
                             <span
                               className={`h-1.5 w-1.5 rounded-full ${roleCfg.dotClass}`}
                             />
                             {roleCfg.label}
                           </span>
-                          <span className="text-[11px] text-slate-400 pl-1">
+                          <span className="text-[10px] text-slate-400 pl-1">
                             {scopeLabel}
                           </span>
                         </div>
                       </td>
 
-                      <td className="whitespace-nowrap px-4 py-4 align-top">
+                      <td className="whitespace-nowrap px-3 py-3 align-top">
                         <span
-                          className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold ${statusCfg.badgeClass}`}
+                          className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-semibold ${statusCfg.badgeClass}`}
                         >
                           <span
                             className={`h-1.5 w-1.5 rounded-full ${statusCfg.dotClass}`}
@@ -696,13 +696,13 @@ export function AdminUsersPage() {
                         </span>
                       </td>
 
-                      <td className="whitespace-nowrap px-4 py-4 align-top text-xs text-slate-500 tabular-nums">
+                      <td className="whitespace-nowrap px-3 py-3 align-top text-[11px] text-slate-500 tabular-nums">
                         {formatDateTime(u.created_at) || '—'}
                       </td>
 
-                      <td className="whitespace-nowrap px-4 py-4 align-top text-right">
-                        <div className="flex flex-col items-end gap-1.5">
-                          <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                      <td className="whitespace-nowrap px-3 py-3 align-top text-right">
+                        <div className="flex flex-col items-end gap-1">
+                          <div className="inline-flex items-center justify-end gap-1">
                             <button
                               type="button"
                               onClick={() =>
@@ -713,9 +713,9 @@ export function AdminUsersPage() {
                                 })
                               }
                               title="Cập nhật hồ sơ hoặc đặt lại mật khẩu"
-                              className="inline-flex items-center gap-1 rounded-lg border border-slate-200/90 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 shadow-sm transition-colors hover:border-indigo-300 hover:bg-indigo-50/70 hover:text-indigo-700"
+                              className="inline-flex items-center gap-1 rounded-lg border border-slate-200/90 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 shadow-sm transition-colors hover:border-indigo-300 hover:bg-indigo-50/70 hover:text-indigo-700"
                             >
-                              <Pencil className="h-3.5 w-3.5" />
+                              <Pencil className="h-3 w-3" />
                               <span>Hồ sơ</span>
                             </button>
 
@@ -732,13 +732,13 @@ export function AdminUsersPage() {
                                   ? 'Tài khoản quản trị đang đăng nhập được bảo vệ chống tự thay đổi vai trò'
                                   : 'Điều chỉnh vai trò phân quyền truy cập'
                               }
-                              className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                              className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold transition-colors ${
                                 isSelf
                                   ? 'cursor-not-allowed border-slate-200 bg-slate-100 text-slate-400 opacity-60'
                                   : 'border-indigo-200 bg-indigo-50/70 text-indigo-700 hover:bg-indigo-100'
                               }`}
                             >
-                              <KeyRound className="h-3.5 w-3.5" />
+                              <KeyRound className="h-3 w-3" />
                               <span>Vai trò</span>
                             </button>
 
@@ -761,7 +761,7 @@ export function AdminUsersPage() {
                                     ? 'Khôi phục quyền truy cập cho tài khoản'
                                     : 'Đình chỉ quyền truy cập tức thời'
                               }
-                              className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                              className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold transition-colors ${
                                 isSelf
                                   ? 'cursor-not-allowed border-slate-200 bg-slate-100 text-slate-400 opacity-60'
                                   : isLocked
@@ -771,12 +771,12 @@ export function AdminUsersPage() {
                             >
                               {isLocked ? (
                                 <>
-                                  <Unlock className="h-3.5 w-3.5" />
-                                  <span>Mở khóa</span>
+                                  <Unlock className="h-3 w-3" />
+                                  <span>Mở</span>
                                 </>
                               ) : (
                                 <>
-                                  <Lock className="h-3.5 w-3.5" />
+                                  <Lock className="h-3 w-3" />
                                   <span>Khóa</span>
                                 </>
                               )}
@@ -795,21 +795,21 @@ export function AdminUsersPage() {
                                   ? 'Tài khoản quản trị đang đăng nhập được bảo vệ chống tự xóa'
                                   : 'Thu hồi hoặc xóa tài khoản'
                               }
-                              className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                              className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold transition-colors ${
                                 isSelf
                                   ? 'cursor-not-allowed border-slate-200 bg-slate-100 text-slate-400 opacity-60'
                                   : 'border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100'
                               }`}
                             >
-                              <Trash2 className="h-3.5 w-3.5" />
+                              <Trash2 className="h-3 w-3" />
                               <span>Xóa</span>
                             </button>
                           </div>
 
                           {isSelf && (
-                            <span className="inline-flex items-center gap-1 text-[11px] font-medium text-indigo-700">
+                            <span className="inline-flex items-center gap-1 text-[10px] font-medium text-indigo-700">
                               <ShieldAlert className="h-3 w-3 shrink-0" />
-                              Chế độ tự bảo vệ phiên quản trị hiện hành
+                              Tự bảo vệ phiên quản trị
                             </span>
                           )}
                         </div>

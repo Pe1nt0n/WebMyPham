@@ -1,12 +1,15 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Eye,
   EyeOff,
   ImagePlus,
   Loader2,
   PackagePlus,
   Pencil,
+  RefreshCw,
   Save,
+  Upload,
   X,
 } from 'lucide-react';
 import { staffApi } from '../../api/clients';
@@ -47,11 +50,15 @@ export function ProductFormModal({
 
   const [form, setForm] = useState(INITIAL_FORM);
   const [submitting, setSubmitting] = useState(false);
+  const [uploadingImage, setUploadingImage] = useState(false);
   const [formError, setFormError] = useState('');
+  const [versionConflict, setVersionConflict] = useState(false);
+  const fileInputRef = useRef(null);
 
   useEffect(() => {
     if (!isOpen) return;
     setFormError('');
+    setVersionConflict(false);
 
     if (product) {
       setForm({
@@ -97,6 +104,61 @@ export function ProductFormModal({
   const adjustStock = (delta) => {
     const current = Math.max(0, parseInt(form.stock_quantity || '0', 10) || 0);
     updateField('stock_quantity', String(Math.max(0, current + delta)));
+  };
+
+  const handleImageFileChange = async (e) => {
+    const file = e.target.files?.[0];
+    // Reset input để có thể chọn lại cùng 1 file nếu cần
+    e.target.value = '';
+    if (!file) return;
+
+    const allowedTypes = ['image/jpeg', 'image/png', 'image/webp'];
+    if (!allowedTypes.includes(file.type)) {
+      const msg = 'Chỉ hỗ trợ tải lên ảnh định dạng JPG, PNG hoặc WEBP.';
+      setFormError(msg);
+      toast.warning(msg);
+      return;
+    }
+
+    const maxBytes = 3 * 1024 * 1024;
+    if (file.size > maxBytes) {
+      const msg = 'Dung lượng ảnh vượt quá giới hạn 3 MB. Vui lòng chọn ảnh nhẹ hơn.';
+      setFormError(msg);
+      toast.warning(msg);
+      return;
+    }
+
+    setFormError('');
+    setUploadingImage(true);
+
+    try {
+      const dataUrl = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = () => reject(new Error('Không thể đọc tệp ảnh từ máy.'));
+        reader.readAsDataURL(file);
+      });
+
+      const res = await staffApi.post('/staff/uploads/product-image', {
+        filename: file.name,
+        data_url: dataUrl,
+      });
+
+      const uploadedUrl =
+        res.data?.data?.url || res.data?.data?.image_url || res.data?.url || '';
+      if (!uploadedUrl) {
+        throw new Error('Máy chủ không trả về đường dẫn ảnh sau khi tải lên.');
+      }
+
+      updateField('image_url', uploadedUrl);
+      toast.success('Đã tải ảnh sản phẩm lên máy chủ thành công!');
+    } catch (err) {
+      const msg = getApiErrorMessage(err, 'Không thể tải ảnh sản phẩm lên máy chủ.');
+      setFormError(msg);
+      toast.error(msg);
+    } finally {
+      setUploadingImage(false);
+    }
   };
 
   const handleSubmit = async (e) => {
@@ -145,10 +207,10 @@ export function ProductFormModal({
     if (
       trimmedImageUrl &&
       (!isSafeImageUrl(trimmedImageUrl) ||
-        !/^https?:\/\/\S+$/i.test(trimmedImageUrl))
+        !/^(https?:\/\/\S+|\/uploads\/\S+)$/i.test(trimmedImageUrl))
     ) {
       setFormError(
-        'Đường dẫn hình ảnh sản phẩm phải bắt đầu bằng https:// hoặc http:// hợp lệ.'
+        'Đường dẫn hình ảnh sản phẩm phải là URL https://, http:// hoặc đường dẫn tải lên /uploads/...'
       );
       return;
     }
@@ -166,8 +228,13 @@ export function ProductFormModal({
       status: form.status,
     };
 
+    if (isEditing && product.version !== undefined && product.version !== null) {
+      payload.version = product.version;
+    }
+
     try {
       setSubmitting(true);
+      setVersionConflict(false);
       const res = isEditing
         ? await staffApi.put(`/staff/products/${product.id}`, payload)
         : await staffApi.post('/staff/products', payload);
@@ -181,9 +248,19 @@ export function ProductFormModal({
       if (onSaved) onSaved(res.data?.data);
       onClose();
     } catch (err) {
-      const msg = getApiErrorMessage(err, 'Không thể lưu thông tin sản phẩm.');
-      setFormError(msg);
-      toast.error(msg);
+      if (err?.response?.status === 409) {
+        const conflictMsg = getApiErrorMessage(
+          err,
+          'Dữ liệu sản phẩm vừa được nhân viên khác hoặc đơn hàng cập nhật trước đó. Vui lòng tải lại dữ liệu mới nhất trước khi lưu.'
+        );
+        setVersionConflict(true);
+        setFormError(conflictMsg);
+        toast.warning(conflictMsg, { title: 'Phát hiện xung đột phiên bản' });
+      } else {
+        const msg = getApiErrorMessage(err, 'Không thể lưu thông tin sản phẩm.');
+        setFormError(msg);
+        toast.error(msg);
+      }
     } finally {
       setSubmitting(false);
     }
@@ -256,9 +333,33 @@ export function ProductFormModal({
           {formError && (
             <div
               role="alert"
-              className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-medium text-rose-700"
+              className={`rounded-xl border px-4 py-3 text-sm font-medium ${
+                versionConflict
+                  ? 'border-amber-300 bg-amber-50 text-amber-900'
+                  : 'border-rose-200 bg-rose-50 text-rose-700'
+              }`}
             >
-              {formError}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-start gap-2">
+                  {versionConflict && (
+                    <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600 mt-0.5" />
+                  )}
+                  <span>{formError}</span>
+                </div>
+                {versionConflict && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (onSaved) onSaved();
+                      onClose();
+                    }}
+                    className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-amber-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-800 transition-colors"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" />
+                    <span>Tải lại dữ liệu mới nhất</span>
+                  </button>
+                )}
+              </div>
             </div>
           )}
 
@@ -469,21 +570,53 @@ export function ProductFormModal({
               </div>
 
               <div>
-                <label
-                  htmlFor="prod-form-image-url"
-                  className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 mb-1"
-                >
-                  <ImagePlus className="h-3.5 w-3.5 text-emerald-700" />
-                  <span>Đường dẫn hình ảnh (URL)</span>
-                </label>
+                <div className="flex items-center justify-between gap-2 mb-1.5">
+                  <label
+                    htmlFor="prod-form-image-url"
+                    className="flex items-center gap-1.5 text-xs font-semibold text-slate-700"
+                  >
+                    <ImagePlus className="h-3.5 w-3.5 text-emerald-700" />
+                    <span>Đường dẫn hình ảnh (URL)</span>
+                  </label>
+                </div>
+
                 <input
                   id="prod-form-image-url"
-                  type="url"
+                  type="text"
                   value={form.image_url}
                   onChange={(e) => updateField('image_url', e.target.value)}
-                  placeholder="https://images.unsplash.com/..."
+                  placeholder="https://... hoặc /uploads/products/..."
                   className="w-full rounded-xl border border-slate-200/90 px-3 py-2 text-xs text-slate-800 placeholder:text-slate-400 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/15"
                 />
+
+                {/* Tải ảnh trực tiếp từ máy tính */}
+                <div className="mt-2">
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    onChange={handleImageFileChange}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    disabled={uploadingImage || submitting}
+                    onClick={() => fileInputRef.current?.click()}
+                    className="w-full inline-flex items-center justify-center gap-2 rounded-xl border border-dashed border-emerald-300 bg-emerald-50/70 px-3 py-2 text-xs font-semibold text-emerald-800 hover:bg-emerald-100/80 disabled:opacity-60 transition-colors"
+                  >
+                    {uploadingImage ? (
+                      <>
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        <span>Đang tải ảnh lên máy chủ...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Upload className="h-3.5 w-3.5" />
+                        <span>Tải ảnh lên từ máy (JPG/PNG/WEBP ≤ 3MB)</span>
+                      </>
+                    )}
+                  </button>
+                </div>
 
                 <div className="mt-2">
                   <p className="text-[11px] text-slate-400 mb-1">

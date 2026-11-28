@@ -1,16 +1,12 @@
-import { Check, Eye, ShoppingBag } from 'lucide-react';
+import { Check, Eye, Heart, ShoppingBag } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { ProductImage } from '../common/ProductImage';
 import { useCart } from '../../contexts/CartContext';
 import { useToast } from '../../contexts/ToastContext';
+import { useWishlist } from '../../contexts/WishlistContext';
 import { formatCurrency } from '../../utils/format';
 import { openCartDrawer } from './CartDrawer';
 import { openProductQuickView } from './ProductQuickViewModal';
-
-function getCardRating(productId) {
-  const scores = ['4.9', '4.8', '5.0', '4.9', '4.8'];
-  return scores[Math.abs(Number(productId || 0)) % scores.length];
-}
 
 /**
  * Thẻ sản phẩm mỹ phẩm phong cách Editorial Minimalist Luxury (Sephora / Olive Young / Lancôme).
@@ -18,6 +14,7 @@ function getCardRating(productId) {
  */
 export function ProductCard({ product }) {
   const { addToCart, getItemQuantity } = useCart();
+  const { isWishlisted, toggleWishlist } = useWishlist();
   const toast = useToast();
 
   if (!product) return null;
@@ -27,8 +24,16 @@ export function ProductCard({ product }) {
   const isOutOfStock = stock <= 0;
   const isLowStock = stock > 0 && stock <= 5;
   const isMaxInCart = !isOutOfStock && inCartQty >= stock;
-  const ratingScore = getCardRating(product.id);
+  const reviewCount = Math.max(0, Number(product.review_count ?? 0));
+  const avgRating = Number(product.avg_rating ?? 0);
+  const wishlisted = isWishlisted(product.id);
   const subtitleMeta = [product.skin_type, product.volume].filter(Boolean).join(' • ');
+
+  const handleToggleWishlist = (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    toggleWishlist(product);
+  };
 
   const handleAddToCart = (event) => {
     event.preventDefault();
@@ -88,16 +93,31 @@ export function ProductCard({ product }) {
           ) : null}
         </div>
 
-        {/* Góc phải trên: Nút tròn "Xem nhanh" (Eye) */}
-        <button
-          type="button"
-          onClick={handleOpenQuickView}
-          aria-label={`Xem nhanh ${product.name}`}
-          title="Xem nhanh sản phẩm"
-          className="absolute right-3 top-3 z-10 flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-full border border-stone-200/80 bg-white/90 text-stone-700 shadow-sm backdrop-blur-sm transition-all duration-200 hover:border-stone-950 hover:bg-stone-950 hover:text-white sm:translate-y-1 sm:opacity-0 sm:group-hover:translate-y-0 sm:group-hover:opacity-100 focus-visible:translate-y-0 focus-visible:opacity-100"
-        >
-          <Eye className="h-4 w-4 stroke-[1.75]" />
-        </button>
+        {/* Góc phải trên: Nút Yêu thích (Heart) & Xem nhanh (Eye) */}
+        <div className="absolute right-3 top-3 z-10 flex flex-col gap-2">
+          <button
+            type="button"
+            onClick={handleToggleWishlist}
+            aria-label={wishlisted ? `Bỏ yêu thích ${product.name}` : `Thêm ${product.name} vào yêu thích`}
+            title={wishlisted ? 'Bỏ khỏi danh sách yêu thích' : 'Lưu vào yêu thích'}
+            className={`flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-full border shadow-sm backdrop-blur-sm transition-all duration-200 ${
+              wishlisted
+                ? 'border-rose-200 bg-rose-50/95 text-rose-600 hover:bg-rose-100'
+                : 'border-stone-200/80 bg-white/90 text-stone-600 hover:border-rose-300 hover:bg-rose-50 hover:text-rose-600'
+            }`}
+          >
+            <Heart className={`h-4 w-4 stroke-[1.75] ${wishlisted ? 'fill-rose-500 text-rose-500' : ''}`} />
+          </button>
+          <button
+            type="button"
+            onClick={handleOpenQuickView}
+            aria-label={`Xem nhanh ${product.name}`}
+            title="Xem nhanh sản phẩm"
+            className="flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-full border border-stone-200/80 bg-white/90 text-stone-700 shadow-sm backdrop-blur-sm transition-all duration-200 hover:border-stone-950 hover:bg-stone-950 hover:text-white sm:translate-y-1 sm:opacity-0 sm:group-hover:translate-y-0 sm:group-hover:opacity-100 focus-visible:translate-y-0 focus-visible:opacity-100"
+          >
+            <Eye className="h-4 w-4 stroke-[1.75]" />
+          </button>
+        </div>
 
         {/* Thanh nút "Thêm vào giỏ" trượt nhẹ trên Desktop khi hover */}
         <div className="hidden sm:block absolute inset-x-3 bottom-3 z-10 translate-y-2 opacity-0 transition-all duration-200 ease-out group-hover:translate-y-0 group-hover:opacity-100 focus-within:translate-y-0 focus-within:opacity-100">
@@ -147,12 +167,19 @@ export function ProductCard({ product }) {
               {product.brand_name || 'Lumière'}
             </span>
           )}
-          <span
-            className="shrink-0 text-[11px] font-medium text-stone-500"
-            aria-label={`Đánh giá ${ratingScore} trên 5 sao`}
-          >
-            <span className="text-amber-500">★</span> {ratingScore}
-          </span>
+          {reviewCount > 0 ? (
+            <span
+              className="shrink-0 text-[11px] font-medium text-stone-600"
+              aria-label={`Đánh giá ${avgRating.toFixed(1)} trên 5 sao từ ${reviewCount} đánh giá`}
+            >
+              <span className="text-amber-500">★</span> {avgRating.toFixed(1)}{' '}
+              <span className="text-stone-400">({reviewCount})</span>
+            </span>
+          ) : (
+            <span className="shrink-0 text-[10.5px] font-normal text-stone-400">
+              Chưa có đánh giá
+            </span>
+          )}
         </div>
 
         {/* 2) Tên sản phẩm line-clamp-2 sắc nét */}

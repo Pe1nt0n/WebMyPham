@@ -9,14 +9,18 @@ const AppError = require('../utils/AppError');
 const asyncHandler = require('../utils/asyncHandler');
 const { sendSuccess } = require('../utils/response');
 const {
-  SAFE_HTTP_URL_REGEX,
+  isValidProductImageUrl,
   readRequiredString,
   readOptionalString,
   parseFiniteNumber,
   parseBoundedInt,
+  parseStrictPositiveId,
+  parsePaginationParams,
+  buildPaginationMeta,
   escapeLikeKeyword,
   safeRollback,
 } = require('../utils/validators');
+const { recordStockMovement } = require('../utils/audit');
 
 const ALLOWED_PRODUCT_STATUSES = ['ACTIVE', 'HIDDEN'];
 const ALLOWED_STOCK_FILTERS = ['out_of_stock', 'low_stock', 'in_stock'];
@@ -30,7 +34,7 @@ async function fetchProductDetailById(productId, queryExecutor = pool) {
             p.category_id, c.name AS category_name,
             p.brand_id, b.name AS brand_name, b.origin AS brand_origin,
             p.price, p.stock_quantity, p.volume, p.skin_type,
-            p.description, p.image_url, p.status, p.created_at
+            p.description, p.image_url, p.status, p.version, p.created_at
      FROM products p
      INNER JOIN categories c ON c.id = p.category_id
      INNER JOIN brands b ON b.id = p.brand_id
@@ -43,6 +47,7 @@ async function fetchProductDetailById(productId, queryExecutor = pool) {
     ...rows[0],
     price: Number(rows[0].price),
     stock_quantity: Number(rows[0].stock_quantity),
+    version: Number(rows[0].version),
   };
 }
 
@@ -128,29 +133,48 @@ const getStaffProducts = asyncHandler(async (req, res) => {
   else if (sort === 'price_desc') orderByClause = 'p.price DESC, p.id DESC';
   else if (sort === 'stock_asc') orderByClause = 'p.stock_quantity ASC, p.id ASC';
 
+  const pagination = parsePaginationParams(req.query);
   const whereSql = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+  const limitSql = pagination.isPaginated ? 'LIMIT ? OFFSET ?' : '';
+  const queryParams = pagination.isPaginated
+    ? [...params, pagination.limit, pagination.offset]
+    : params;
 
-  const [rows] = await pool.query(
-    `SELECT p.id, p.name,
-            p.category_id, c.name AS category_name,
-            p.brand_id, b.name AS brand_name, b.origin AS brand_origin,
-            p.price, p.stock_quantity, p.volume, p.skin_type,
-            p.description, p.image_url, p.status, p.created_at
-     FROM products p
-     INNER JOIN categories c ON c.id = p.category_id
-     INNER JOIN brands b ON b.id = p.brand_id
-     ${whereSql}
-     ORDER BY ${orderByClause}`,
-    params
-  );
+  const [[[countRow]], [rows]] = await Promise.all([
+    pool.query(
+      `SELECT COUNT(*) AS total
+       FROM products p
+       INNER JOIN categories c ON c.id = p.category_id
+       INNER JOIN brands b ON b.id = p.brand_id
+       ${whereSql}`,
+      params
+    ),
+    pool.query(
+      `SELECT p.id, p.name,
+              p.category_id, c.name AS category_name,
+              p.brand_id, b.name AS brand_name, b.origin AS brand_origin,
+              p.price, p.stock_quantity, p.volume, p.skin_type,
+              p.description, p.image_url, p.status, p.version, p.created_at
+       FROM products p
+       INNER JOIN categories c ON c.id = p.category_id
+       INNER JOIN brands b ON b.id = p.brand_id
+       ${whereSql}
+       ORDER BY ${orderByClause}
+       ${limitSql}`,
+      queryParams
+    ),
+  ]);
 
   const data = rows.map((row) => ({
     ...row,
     price: Number(row.price),
     stock_quantity: Number(row.stock_quantity),
+    version: Number(row.version),
   }));
 
-  return sendSuccess(res, 200, 'Lấy danh sách tồn kho sản phẩm thành công', data);
+  return sendSuccess(res, 200, 'Lấy danh sách tồn kho sản phẩm thành công', data, {
+    pagination: buildPaginationMeta(countRow.total, pagination),
+  });
 });
 
 /**
@@ -188,8 +212,10 @@ const createProduct = asyncHandler(async (req, res) => {
   const description = readOptionalString(req.body?.description, 'Mô tả sản phẩm', 5000, errors);
   const imageUrl = readOptionalString(req.body?.image_url, 'Đường dẫn hình ảnh', 500, errors);
 
-  if (imageUrl && !SAFE_HTTP_URL_REGEX.test(imageUrl)) {
-    errors.push("Đường dẫn hình ảnh (image_url) phải bắt đầu bằng 'http://' hoặc 'https://'.");
+  if (imageUrl && !isValidProductImageUrl(imageUrl)) {
+    errors.push(
+      "Đường dẫn hình ảnh (image_url) phải bắt đầu bằng 'http://', 'https://' hoặc '/uploads/products/'."
+    );
   }
 
   let status = 'ACTIVE';
@@ -238,9 +264,18 @@ const createProduct = asyncHandler(async (req, res) => {
  * khi có nhân viên khác đang duyệt hoặc hủy đơn hàng chứa cùng sản phẩm.
  */
 const updateProduct = asyncHandler(async (req, res) => {
-  const productId = Number(req.params.id);
-  if (!Number.isInteger(productId) || productId <= 0 || productId > 2147483647) {
-    throw new AppError(404, 'NOT_FOUND', 'Mã sản phẩm không hợp lệ.');
+  const productId = parseStrictPositiveId(req.params.id, 'Mã sản phẩm không hợp lệ.');
+
+  // Kiểm tra sớm tham số optimistic locking (version) nếu client truyền lên
+  let expectedVersion = null;
+  if (
+    req.body?.version !== undefined &&
+    req.body?.version !== null &&
+    String(req.body.version).trim() !== ''
+  ) {
+    expectedVersion = parseBoundedInt(req.body.version, 'Phiên bản sản phẩm (version)', {
+      min: 1,
+    });
   }
 
   const connection = await pool.getConnection();
@@ -259,6 +294,16 @@ const updateProduct = asyncHandler(async (req, res) => {
     }
 
     const existing = lockedRows[0];
+
+    // Kiểm tra Optimistic Locking: chặn ghi đè nếu bản ghi đã bị sửa hoặc trừ/hoàn kho bởi thao tác khác
+    if (expectedVersion !== null && Number(existing.version) !== expectedVersion) {
+      throw new AppError(
+        409,
+        'CONFLICT',
+        'Dữ liệu sản phẩm đã thay đổi bởi thao tác khác. Vui lòng tải lại trước khi lưu.'
+      );
+    }
+
     const errors = [];
 
     const name =
@@ -301,7 +346,7 @@ const updateProduct = asyncHandler(async (req, res) => {
 
     const skinType =
       req.body?.skin_type !== undefined
-        ? readOptionalString(req.body.skin_type, 'Loại da phù hợp', 100, errors)
+        ? readOptionalString(req.body.skin_type, 'Loại da phù hợp', 100, errors) || 'Mọi loại da'
         : existing.skin_type;
 
     const description =
@@ -314,8 +359,10 @@ const updateProduct = asyncHandler(async (req, res) => {
         ? readOptionalString(req.body.image_url, 'Đường dẫn hình ảnh', 500, errors)
         : existing.image_url;
 
-    if (req.body?.image_url !== undefined && imageUrl && !SAFE_HTTP_URL_REGEX.test(imageUrl)) {
-      errors.push("Đường dẫn hình ảnh (image_url) phải bắt đầu bằng 'http://' hoặc 'https://'.");
+    if (req.body?.image_url !== undefined && imageUrl && !isValidProductImageUrl(imageUrl)) {
+      errors.push(
+        "Đường dẫn hình ảnh (image_url) phải bắt đầu bằng 'http://', 'https://' hoặc '/uploads/products/'."
+      );
     }
 
     let status = existing.status;
@@ -339,7 +386,8 @@ const updateProduct = asyncHandler(async (req, res) => {
     await connection.query(
       `UPDATE products
        SET name = ?, category_id = ?, brand_id = ?, price = ?, stock_quantity = ?,
-           volume = ?, skin_type = ?, description = ?, image_url = ?, status = ?
+           volume = ?, skin_type = ?, description = ?, image_url = ?, status = ?,
+           version = version + 1
        WHERE id = ?`,
       [
         name,
@@ -356,10 +404,106 @@ const updateProduct = asyncHandler(async (req, res) => {
       ]
     );
 
+    const previousStock = Number(existing.stock_quantity);
+    if (stockQuantity !== previousStock) {
+      await recordStockMovement(connection, {
+        productId,
+        actorId: req.user.id,
+        stockBefore: previousStock,
+        stockAfter: stockQuantity,
+        reason: 'Cập nhật tồn kho từ trang quản lý sản phẩm',
+      });
+    }
+
     const updatedProduct = await fetchProductDetailById(productId, connection);
     await connection.commit();
 
     return sendSuccess(res, 200, 'Cập nhật sản phẩm thành công', updatedProduct);
+  } catch (error) {
+    await safeRollback(connection);
+    throw error;
+  } finally {
+    connection.release();
+  }
+});
+
+/**
+ * PATCH /api/staff/products/:id/stock — Điều chỉnh tồn kho nguyên tử theo delta (+ nhập kho / - xuất điều chỉnh)
+ * Sử dụng Transaction + SELECT ... FOR UPDATE để tuyệt đối không bao giờ gây Lost Update với luồng duyệt/hủy đơn.
+ */
+const adjustProductStock = asyncHandler(async (req, res) => {
+  const productId = parseStrictPositiveId(req.params.id, 'Mã sản phẩm không hợp lệ.');
+
+  const delta = parseBoundedInt(req.body?.delta, 'Số lượng điều chỉnh tồn kho (delta)', {
+    min: -1000000,
+    max: 1000000,
+  });
+
+  if (delta === 0) {
+    throw new AppError(
+      400,
+      'VALIDATION_ERROR',
+      'Số lượng điều chỉnh tồn kho (delta) phải khác 0.'
+    );
+  }
+
+  const reason = readOptionalString(req.body?.reason, 'Lý do điều chỉnh tồn kho', 255);
+  const connection = await pool.getConnection();
+
+  try {
+    await connection.beginTransaction();
+
+    const [lockedRows] = await connection.query(
+      'SELECT id, name, stock_quantity, version FROM products WHERE id = ? FOR UPDATE',
+      [productId]
+    );
+
+    if (lockedRows.length === 0) {
+      throw new AppError(404, 'NOT_FOUND', 'Không tìm thấy sản phẩm cần điều chỉnh tồn kho.');
+    }
+
+    const current = lockedRows[0];
+    const previousStock = Number(current.stock_quantity);
+    const nextStock = previousStock + delta;
+
+    if (nextStock < 0) {
+      throw new AppError(
+        400,
+        'INSUFFICIENT_STOCK',
+        `Không thể giảm tồn kho xuống âm: Sản phẩm '${current.name}' hiện chỉ còn ${previousStock} (delta: ${delta}).`
+      );
+    }
+
+    if (nextStock > 1000000) {
+      throw new AppError(
+        400,
+        'VALIDATION_ERROR',
+        'Số lượng tồn kho sau khi điều chỉnh vượt quá giới hạn tối đa 1,000,000.'
+      );
+    }
+
+    await connection.query(
+      'UPDATE products SET stock_quantity = stock_quantity + ?, version = version + 1 WHERE id = ?',
+      [delta, productId]
+    );
+
+    await recordStockMovement(connection, {
+      productId,
+      actorId: req.user.id,
+      stockBefore: previousStock,
+      stockAfter: nextStock,
+      reason: reason || (delta > 0 ? 'Nhập kho thủ công' : 'Điều chỉnh giảm tồn kho'),
+    });
+
+    const updatedProduct = await fetchProductDetailById(productId, connection);
+    await connection.commit();
+
+    return sendSuccess(res, 200, 'Điều chỉnh tồn kho sản phẩm thành công', {
+      ...updatedProduct,
+      previous_stock: previousStock,
+      delta,
+      reason,
+    });
   } catch (error) {
     await safeRollback(connection);
     throw error;
@@ -376,10 +520,7 @@ const updateProduct = asyncHandler(async (req, res) => {
  *   - Nếu chưa từng có giao dịch -> xóa vật lý (DELETED).
  */
 const deleteProduct = asyncHandler(async (req, res) => {
-  const productId = Number(req.params.id);
-  if (!Number.isInteger(productId) || productId <= 0 || productId > 2147483647) {
-    throw new AppError(404, 'NOT_FOUND', 'Mã sản phẩm không hợp lệ.');
-  }
+  const productId = parseStrictPositiveId(req.params.id, 'Mã sản phẩm không hợp lệ.');
 
   const connection = await pool.getConnection();
 
@@ -401,7 +542,10 @@ const deleteProduct = asyncHandler(async (req, res) => {
     );
 
     if (Number(usageRow.count) > 0) {
-      await connection.query("UPDATE products SET status = 'HIDDEN' WHERE id = ?", [productId]);
+      await connection.query(
+        "UPDATE products SET status = 'HIDDEN', version = version + 1 WHERE id = ?",
+        [productId]
+      );
       await connection.commit();
 
       return sendSuccess(
@@ -427,7 +571,10 @@ const deleteProduct = asyncHandler(async (req, res) => {
     } catch (delErr) {
       // Dự phòng nếu giao dịch đặt hàng đồng thời vừa chèn khóa ngoại (errno 1451)
       if (delErr && (delErr.code === 'ER_ROW_IS_REFERENCED_2' || delErr.errno === 1451)) {
-        await connection.query("UPDATE products SET status = 'HIDDEN' WHERE id = ?", [productId]);
+        await connection.query(
+          "UPDATE products SET status = 'HIDDEN', version = version + 1 WHERE id = ?",
+          [productId]
+        );
         await connection.commit();
 
         return sendSuccess(
@@ -451,9 +598,61 @@ const deleteProduct = asyncHandler(async (req, res) => {
   }
 });
 
+/**
+ * GET /api/staff/stock-movements?product_id=&page=&limit= — Sổ cái biến động tồn kho
+ */
+const getStockMovements = asyncHandler(async (req, res) => {
+  const { product_id } = req.query;
+  const conditions = [];
+  const params = [];
+
+  if (product_id !== undefined && String(product_id).trim() !== '') {
+    const prodId = parseBoundedInt(product_id, 'Mã sản phẩm (product_id)', { min: 1 });
+    conditions.push('sm.product_id = ?');
+    params.push(prodId);
+  }
+
+  const pagination = parsePaginationParams(req.query);
+  const whereSql = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+  const limitSql = pagination.isPaginated ? 'LIMIT ? OFFSET ?' : '';
+  const queryParams = pagination.isPaginated
+    ? [...params, pagination.limit, pagination.offset]
+    : params;
+
+  const [[[countRow]], [rows]] = await Promise.all([
+    pool.query(`SELECT COUNT(*) AS total FROM stock_movements sm ${whereSql}`, params),
+    pool.query(
+      `SELECT sm.id, sm.product_id, p.name AS product_name,
+              sm.actor_id, u.full_name AS actor_name,
+              sm.order_id, sm.change_amount, sm.stock_before, sm.stock_after,
+              sm.reason, sm.created_at
+       FROM stock_movements sm
+       INNER JOIN products p ON p.id = sm.product_id
+       LEFT JOIN users u ON u.id = sm.actor_id
+       ${whereSql}
+       ORDER BY sm.created_at DESC, sm.id DESC
+       ${limitSql}`,
+      queryParams
+    ),
+  ]);
+
+  const data = rows.map((row) => ({
+    ...row,
+    change_amount: Number(row.change_amount),
+    stock_before: Number(row.stock_before),
+    stock_after: Number(row.stock_after),
+  }));
+
+  return sendSuccess(res, 200, 'Lấy lịch sử biến động tồn kho thành công', data, {
+    pagination: buildPaginationMeta(countRow.total, pagination),
+  });
+});
+
 module.exports = {
   getStaffProducts,
   createProduct,
   updateProduct,
+  adjustProductStock,
   deleteProduct,
+  getStockMovements,
 };

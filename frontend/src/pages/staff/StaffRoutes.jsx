@@ -1,12 +1,14 @@
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { RequireStaff } from '../../components/common/ProtectedRoute';
 import { StaffLayout } from '../../components/staff/StaffLayout';
+import { StaffCatalogMetaPage } from './StaffCatalogMetaPage';
 import { StaffDashboardPage } from './StaffDashboardPage';
 import { StaffInvoicePrintPage } from './StaffInvoicePrintPage';
 import { StaffInvoicesPage } from './StaffInvoicesPage';
 import { StaffLoginPage } from './StaffLoginPage';
 import { StaffOrdersPage } from './StaffOrdersPage';
 import { StaffProductsPage } from './StaffProductsPage';
+import { StaffVouchersPage } from './StaffVouchersPage';
 
 /**
  * Định tuyến Phân hệ Nhân viên Bán hàng (/staff/*)
@@ -29,8 +31,10 @@ export function StaffRoutes() {
           <Route index element={<Navigate to="/staff/dashboard" replace />} />
           <Route path="dashboard" element={<StaffDashboardPage />} />
           <Route path="products" element={<StaffProductsPage />} />
+          <Route path="taxonomy" element={<StaffCatalogMetaPage />} />
           <Route path="orders" element={<StaffOrdersPage />} />
           <Route path="invoices" element={<StaffInvoicesPage />} />
+          <Route path="vouchers" element={<StaffVouchersPage />} />
         </Route>
       </Route>
 

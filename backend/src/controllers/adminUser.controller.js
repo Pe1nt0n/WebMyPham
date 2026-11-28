@@ -15,10 +15,15 @@ const {
   getPasswordValidationError,
   readRequiredString,
   readOptionalString,
+  validatePhoneNumber,
   isNumericPrimitiveInput,
+  parseStrictPositiveId,
+  parsePaginationParams,
+  buildPaginationMeta,
   escapeLikeKeyword,
   safeRollback,
 } = require('../utils/validators');
+const { recordAuditLog } = require('../utils/audit');
 
 const ALLOWED_USER_STATUSES = ['ACTIVE', 'LOCKED'];
 
@@ -171,19 +176,36 @@ const getUsers = asyncHandler(async (req, res) => {
     params.push(keyword, keyword, keyword, keyword);
   }
 
+  const pagination = parsePaginationParams(req.query);
   const whereSql = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+  const limitSql = pagination.isPaginated ? 'LIMIT ? OFFSET ?' : '';
+  const queryParams = pagination.isPaginated
+    ? [...params, pagination.limit, pagination.offset]
+    : params;
 
-  const [rows] = await pool.query(
-    `SELECT u.id, u.username, u.full_name, u.email, u.phone, u.address,
-            u.role_id, r.role_name, u.status, u.created_at
-     FROM users u
-     INNER JOIN roles r ON r.id = u.role_id
-     ${whereSql}
-     ORDER BY u.id ASC`,
-    params
-  );
+  const [[[countRow]], [rows]] = await Promise.all([
+    pool.query(
+      `SELECT COUNT(*) AS total
+       FROM users u
+       INNER JOIN roles r ON r.id = u.role_id
+       ${whereSql}`,
+      params
+    ),
+    pool.query(
+      `SELECT u.id, u.username, u.full_name, u.email, u.phone, u.address,
+              u.role_id, r.role_name, u.status, u.created_at
+       FROM users u
+       INNER JOIN roles r ON r.id = u.role_id
+       ${whereSql}
+       ORDER BY u.id ASC
+       ${limitSql}`,
+      queryParams
+    ),
+  ]);
 
-  return sendSuccess(res, 200, 'Lấy danh sách tài khoản người dùng thành công', rows);
+  return sendSuccess(res, 200, 'Lấy danh sách tài khoản người dùng thành công', rows, {
+    pagination: buildPaginationMeta(countRow.total, pagination),
+  });
 });
 
 /**
@@ -213,7 +235,10 @@ const createUser = asyncHandler(async (req, res) => {
     errors.push('Địa chỉ email không đúng định dạng hoặc vượt quá 100 ký tự.');
   }
 
-  const phone = readOptionalString(req.body?.phone, 'Số điện thoại', 20, errors);
+  const phone = validatePhoneNumber(req.body?.phone, 'Số điện thoại', {
+    required: false,
+    errors,
+  });
   const address = readOptionalString(req.body?.address, 'Địa chỉ', 255, errors);
 
   let status = 'ACTIVE';
@@ -255,6 +280,13 @@ const createUser = asyncHandler(async (req, res) => {
   );
 
   const createdUser = await fetchSafeUserById(insertResult.insertId);
+  await recordAuditLog(pool, {
+    actorId: req.user.id,
+    action: 'USER_CREATE',
+    targetType: 'USER',
+    targetId: insertResult.insertId,
+    details: `Tạo tài khoản '${username}' (${targetRole.role_name}, ${status})`,
+  });
   return sendSuccess(res, 201, 'Tạo tài khoản người dùng thành công', createdUser);
 });
 
@@ -262,10 +294,7 @@ const createUser = asyncHandler(async (req, res) => {
  * PUT /api/admin/users/:id — Cập nhật thông tin người dùng (Có bảo vệ chống tự khóa/tự hạ quyền/tự ghi đè mật khẩu)
  */
 const updateUser = asyncHandler(async (req, res) => {
-  const targetUserId = Number(req.params.id);
-  if (!Number.isInteger(targetUserId) || targetUserId <= 0 || targetUserId > 2147483647) {
-    throw new AppError(404, 'NOT_FOUND', 'Mã người dùng không hợp lệ.');
-  }
+  const targetUserId = parseStrictPositiveId(req.params.id, 'Mã người dùng không hợp lệ.');
 
   const existing = await fetchSafeUserById(targetUserId);
   if (!existing) {
@@ -293,7 +322,7 @@ const updateUser = asyncHandler(async (req, res) => {
 
   const phone =
     req.body?.phone !== undefined
-      ? readOptionalString(req.body.phone, 'Số điện thoại', 20, errors)
+      ? validatePhoneNumber(req.body.phone, 'Số điện thoại', { required: false, errors })
       : existing.phone;
 
   const address =
@@ -399,6 +428,13 @@ const updateUser = asyncHandler(async (req, res) => {
   }
 
   const updatedUser = await fetchSafeUserById(targetUserId);
+  await recordAuditLog(pool, {
+    actorId: req.user.id,
+    action: 'USER_UPDATE',
+    targetType: 'USER',
+    targetId: targetUserId,
+    details: `Cập nhật tài khoản '${existing.username}' (role: ${nextRoleName}, status: ${nextStatus})`,
+  });
   return sendSuccess(res, 200, 'Cập nhật thông tin tài khoản thành công', updatedUser);
 });
 
@@ -406,10 +442,7 @@ const updateUser = asyncHandler(async (req, res) => {
  * PATCH /api/admin/users/:id/role — Thay đổi vai trò phân quyền (RBAC)
  */
 const changeUserRole = asyncHandler(async (req, res) => {
-  const targetUserId = Number(req.params.id);
-  if (!Number.isInteger(targetUserId) || targetUserId <= 0 || targetUserId > 2147483647) {
-    throw new AppError(404, 'NOT_FOUND', 'Mã người dùng không hợp lệ.');
-  }
+  const targetUserId = parseStrictPositiveId(req.params.id, 'Mã người dùng không hợp lệ.');
 
   if (targetUserId === req.user.id) {
     throw new AppError(
@@ -429,6 +462,13 @@ const changeUserRole = asyncHandler(async (req, res) => {
   await pool.query('UPDATE users SET role_id = ? WHERE id = ?', [targetRole.id, targetUserId]);
 
   const updatedUser = await fetchSafeUserById(targetUserId);
+  await recordAuditLog(pool, {
+    actorId: req.user.id,
+    action: 'USER_ROLE_CHANGE',
+    targetType: 'USER',
+    targetId: targetUserId,
+    details: `Đổi vai trò '${existing.username}': ${existing.role_name} -> ${targetRole.role_name}`,
+  });
   return sendSuccess(res, 200, 'Cập nhật vai trò thành công', updatedUser);
 });
 
@@ -436,23 +476,7 @@ const changeUserRole = asyncHandler(async (req, res) => {
  * PATCH /api/admin/users/:id/status — Khóa / Mở khóa tài khoản người dùng (ACTIVE / LOCKED)
  */
 const changeUserStatus = asyncHandler(async (req, res) => {
-  const targetUserId = Number(req.params.id);
-  if (!Number.isInteger(targetUserId) || targetUserId <= 0 || targetUserId > 2147483647) {
-    throw new AppError(404, 'NOT_FOUND', 'Mã người dùng không hợp lệ.');
-  }
-
-  if (targetUserId === req.user.id) {
-    throw new AppError(
-      400,
-      'SELF_ACTION_FORBIDDEN',
-      'Không thể tự khóa tài khoản của chính mình!'
-    );
-  }
-
-  const existing = await fetchSafeUserById(targetUserId);
-  if (!existing) {
-    throw new AppError(404, 'NOT_FOUND', 'Không tìm thấy tài khoản người dùng.');
-  }
+  const targetUserId = parseStrictPositiveId(req.params.id, 'Mã người dùng không hợp lệ.');
 
   const nextStatus =
     typeof req.body?.status === 'string' ? req.body.status.trim().toUpperCase() : '';
@@ -464,9 +488,29 @@ const changeUserStatus = asyncHandler(async (req, res) => {
     );
   }
 
+  if (targetUserId === req.user.id) {
+    const selfMsg =
+      nextStatus === 'LOCKED'
+        ? 'Không thể tự khóa tài khoản của chính mình!'
+        : 'Không thể tự thay đổi trạng thái tài khoản đang đăng nhập của chính mình!';
+    throw new AppError(400, 'SELF_ACTION_FORBIDDEN', selfMsg);
+  }
+
+  const existing = await fetchSafeUserById(targetUserId);
+  if (!existing) {
+    throw new AppError(404, 'NOT_FOUND', 'Không tìm thấy tài khoản người dùng.');
+  }
+
   await pool.query('UPDATE users SET status = ? WHERE id = ?', [nextStatus, targetUserId]);
 
   const updatedUser = await fetchSafeUserById(targetUserId);
+  await recordAuditLog(pool, {
+    actorId: req.user.id,
+    action: 'USER_STATUS_CHANGE',
+    targetType: 'USER',
+    targetId: targetUserId,
+    details: `Đổi trạng thái '${existing.username}': ${existing.status} -> ${nextStatus}`,
+  });
   return sendSuccess(res, 200, 'Đã cập nhật trạng thái tài khoản thành công', updatedUser);
 });
 
@@ -474,10 +518,7 @@ const changeUserStatus = asyncHandler(async (req, res) => {
  * DELETE /api/admin/users/:id — Xóa tài khoản an toàn bảo toàn Khóa ngoại (Soft-Lock vs Hard-Delete)
  */
 const deleteUser = asyncHandler(async (req, res) => {
-  const targetUserId = Number(req.params.id);
-  if (!Number.isInteger(targetUserId) || targetUserId <= 0 || targetUserId > 2147483647) {
-    throw new AppError(404, 'NOT_FOUND', 'Mã người dùng không hợp lệ.');
-  }
+  const targetUserId = parseStrictPositiveId(req.params.id, 'Mã người dùng không hợp lệ.');
 
   if (targetUserId === req.user.id) {
     throw new AppError(
@@ -493,13 +534,15 @@ const deleteUser = asyncHandler(async (req, res) => {
     await connection.beginTransaction();
 
     const [lockedUsers] = await connection.query(
-      'SELECT id FROM users WHERE id = ? FOR UPDATE',
+      'SELECT id, username FROM users WHERE id = ? FOR UPDATE',
       [targetUserId]
     );
 
     if (lockedUsers.length === 0) {
       throw new AppError(404, 'NOT_FOUND', 'Không tìm thấy tài khoản người dùng cần xóa.');
     }
+
+    const targetUsername = lockedUsers[0].username;
 
     const [[orderRef]] = await connection.query(
       'SELECT COUNT(*) AS count FROM orders WHERE customer_id = ? OR staff_id = ?',
@@ -514,6 +557,13 @@ const deleteUser = asyncHandler(async (req, res) => {
 
     if (totalRefs > 0) {
       await connection.query("UPDATE users SET status = 'LOCKED' WHERE id = ?", [targetUserId]);
+      await recordAuditLog(connection, {
+        actorId: req.user.id,
+        action: 'USER_SOFT_LOCK',
+        targetType: 'USER',
+        targetId: targetUserId,
+        details: `Khóa mềm tài khoản '${targetUsername}' do đã phát sinh đơn hàng/hóa đơn`,
+      });
       await connection.commit();
 
       return sendSuccess(
@@ -530,6 +580,13 @@ const deleteUser = asyncHandler(async (req, res) => {
 
     try {
       await connection.query('DELETE FROM users WHERE id = ?', [targetUserId]);
+      await recordAuditLog(connection, {
+        actorId: req.user.id,
+        action: 'USER_DELETE',
+        targetType: 'USER',
+        targetId: targetUserId,
+        details: `Xóa vĩnh viễn tài khoản '${targetUsername}'`,
+      });
       await connection.commit();
 
       return sendSuccess(res, 200, 'Đã xóa tài khoản người dùng khỏi hệ thống.', {
@@ -539,6 +596,13 @@ const deleteUser = asyncHandler(async (req, res) => {
     } catch (delErr) {
       if (delErr && (delErr.code === 'ER_ROW_IS_REFERENCED_2' || delErr.errno === 1451)) {
         await connection.query("UPDATE users SET status = 'LOCKED' WHERE id = ?", [targetUserId]);
+        await recordAuditLog(connection, {
+          actorId: req.user.id,
+          action: 'USER_SOFT_LOCK',
+          targetType: 'USER',
+          targetId: targetUserId,
+          details: `Khóa mềm tài khoản '${targetUsername}' do ràng buộc khóa ngoại`,
+        });
         await connection.commit();
 
         return sendSuccess(
@@ -562,6 +626,57 @@ const deleteUser = asyncHandler(async (req, res) => {
   }
 });
 
+/**
+ * GET /api/admin/audit-logs?action=&target_type=&page=&limit= — Nhật ký kiểm toán hệ thống (ADMIN)
+ */
+const getAuditLogs = asyncHandler(async (req, res) => {
+  const { action, target_type } = req.query;
+  const conditions = [];
+  const params = [];
+
+  if (action !== undefined && String(action).trim() !== '') {
+    if (typeof action !== 'string') {
+      throw new AppError(400, 'VALIDATION_ERROR', 'Tham số hành động (action) không hợp lệ.');
+    }
+    conditions.push('al.action = ?');
+    params.push(action.trim().toUpperCase());
+  }
+
+  if (target_type !== undefined && String(target_type).trim() !== '') {
+    if (typeof target_type !== 'string') {
+      throw new AppError(400, 'VALIDATION_ERROR', 'Tham số đối tượng (target_type) không hợp lệ.');
+    }
+    conditions.push('al.target_type = ?');
+    params.push(target_type.trim().toUpperCase());
+  }
+
+  const pagination = parsePaginationParams(req.query);
+  const whereSql = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+  const limitSql = pagination.isPaginated ? 'LIMIT ? OFFSET ?' : '';
+  const queryParams = pagination.isPaginated
+    ? [...params, pagination.limit, pagination.offset]
+    : params;
+
+  const [[[countRow]], [rows]] = await Promise.all([
+    pool.query(`SELECT COUNT(*) AS total FROM audit_logs al ${whereSql}`, params),
+    pool.query(
+      `SELECT al.id, al.actor_id,
+              u.full_name AS actor_name, u.username AS actor_username,
+              al.action, al.target_type, al.target_id, al.details, al.created_at
+       FROM audit_logs al
+       LEFT JOIN users u ON u.id = al.actor_id
+       ${whereSql}
+       ORDER BY al.created_at DESC, al.id DESC
+       ${limitSql}`,
+      queryParams
+    ),
+  ]);
+
+  return sendSuccess(res, 200, 'Lấy nhật ký kiểm toán hệ thống thành công', rows, {
+    pagination: buildPaginationMeta(countRow.total, pagination),
+  });
+});
+
 module.exports = {
   getRoles,
   getUsers,
@@ -570,4 +685,5 @@ module.exports = {
   changeUserRole,
   changeUserStatus,
   deleteUser,
+  getAuditLogs,
 };

@@ -3,12 +3,14 @@ import {
   BarChart3,
   ClipboardCheck,
   ExternalLink,
+  FolderTree,
   LogOut,
   Menu,
   PackageSearch,
   ReceiptText,
   Sparkles,
   Store,
+  Ticket,
   X,
 } from 'lucide-react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
@@ -48,10 +50,22 @@ const NAV_GROUPS = [
         icon: PackageSearch,
       },
       {
+        to: '/staff/taxonomy',
+        label: 'Danh mục & Thương hiệu',
+        shortDesc: 'Phân loại nhóm hàng & hãng',
+        icon: FolderTree,
+      },
+      {
         to: '/staff/invoices',
         label: 'Hóa đơn bán lẻ',
         shortDesc: 'Chứng từ bán hàng & bản in A4',
         icon: ReceiptText,
+      },
+      {
+        to: '/staff/vouchers',
+        label: 'Mã giảm giá',
+        shortDesc: 'Chương trình voucher & ưu đãi',
+        icon: Ticket,
       },
     ],
   },

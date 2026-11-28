@@ -8,7 +8,11 @@ const AppError = require('../utils/AppError');
 const asyncHandler = require('../utils/asyncHandler');
 const { parseDateRange } = require('../utils/dateParser');
 const { sendSuccess } = require('../utils/response');
-const { escapeLikeKeyword } = require('../utils/validators');
+const {
+  parsePaginationParams,
+  buildPaginationMeta,
+  escapeLikeKeyword,
+} = require('../utils/validators');
 
 const STORE_INFO = {
   name: 'LUMIÈRE COSMETICS VIETNAM',
@@ -18,15 +22,40 @@ const STORE_INFO = {
   website: 'www.lumiere-cosmetics.vn',
 };
 
+const ALLOWED_INVOICE_ORDER_STATUS_FILTERS = [
+  'ACTIVE',
+  'APPROVED',
+  'SHIPPING',
+  'DELIVERED',
+  'CANCELLED',
+];
+
 /**
  * GET /api/staff/invoices — Danh sách hóa đơn bán lẻ
  */
 const getInvoices = asyncHandler(async (req, res) => {
-  const { from_date, to_date, search } = req.query;
+  const { from_date, to_date, search, order_status } = req.query;
   const { fromDate, toDate } = parseDateRange(from_date, to_date);
 
   const conditions = [];
   const params = [];
+
+  if (order_status !== undefined && String(order_status).trim() !== '') {
+    const normalizedOrderStatus = String(order_status).trim().toUpperCase();
+    if (!ALLOWED_INVOICE_ORDER_STATUS_FILTERS.includes(normalizedOrderStatus)) {
+      throw new AppError(
+        400,
+        'VALIDATION_ERROR',
+        "Bộ lọc trạng thái hóa đơn (order_status) chỉ chấp nhận 'ACTIVE', 'APPROVED', 'SHIPPING', 'DELIVERED' hoặc 'CANCELLED'."
+      );
+    }
+    if (normalizedOrderStatus === 'ACTIVE') {
+      conditions.push("o.status IN ('APPROVED', 'SHIPPING', 'DELIVERED')");
+    } else {
+      conditions.push('o.status = ?');
+      params.push(normalizedOrderStatus);
+    }
+  }
 
   // Lọc ngày SARGable giúp tận dụng trực tiếp B-Tree Index idx_invoices_issued_date
   if (fromDate) {
@@ -60,27 +89,50 @@ const getInvoices = asyncHandler(async (req, res) => {
     }
   }
 
+  const pagination = parsePaginationParams(req.query);
   const whereSql = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+  const limitSql = pagination.isPaginated ? 'LIMIT ? OFFSET ?' : '';
+  const queryParams = pagination.isPaginated
+    ? [...params, pagination.limit, pagination.offset]
+    : params;
 
-  const [rows] = await pool.query(
-    `SELECT i.id, i.invoice_code, i.order_id,
-            o.status AS order_status, o.recipient_name, o.recipient_phone, o.payment_method,
-            i.issued_by, s.full_name AS issued_by_name,
-            i.issued_date, i.total_amount, i.note
-     FROM invoices i
-     INNER JOIN orders o ON o.id = i.order_id
-     INNER JOIN users s ON s.id = i.issued_by
-     ${whereSql}
-     ORDER BY i.issued_date DESC, i.id DESC`,
-    params
-  );
+  const [[[countRow]], [rows]] = await Promise.all([
+    pool.query(
+      `SELECT COUNT(*) AS total
+       FROM invoices i
+       INNER JOIN orders o ON o.id = i.order_id
+       INNER JOIN users s ON s.id = i.issued_by
+       ${whereSql}`,
+      params
+    ),
+    pool.query(
+      `SELECT i.id, i.invoice_code, i.order_id,
+              o.status AS order_status, o.payment_status, o.recipient_name, o.recipient_phone, o.payment_method,
+              o.subtotal_amount, o.shipping_fee, o.discount_amount, o.voucher_code,
+              i.issued_by, s.full_name AS issued_by_name,
+              i.issued_date, i.total_amount, i.note
+       FROM invoices i
+       INNER JOIN orders o ON o.id = i.order_id
+       INNER JOIN users s ON s.id = i.issued_by
+       ${whereSql}
+       ORDER BY i.issued_date DESC, i.id DESC
+       ${limitSql}`,
+      queryParams
+    ),
+  ]);
 
   const data = rows.map((row) => ({
     ...row,
+    subtotal_amount: Number(row.subtotal_amount),
+    shipping_fee: Number(row.shipping_fee),
+    discount_amount: Number(row.discount_amount),
+    voucher_code: row.voucher_code || null,
     total_amount: Number(row.total_amount),
   }));
 
-  return sendSuccess(res, 200, 'Lấy danh sách hóa đơn thành công', data);
+  return sendSuccess(res, 200, 'Lấy danh sách hóa đơn thành công', data, {
+    pagination: buildPaginationMeta(countRow.total, pagination),
+  });
 });
 
 /**
@@ -100,7 +152,8 @@ const getInvoiceById = asyncHandler(async (req, res) => {
             s.id AS staff_id, s.username AS staff_username, s.full_name AS staff_full_name,
             s.email AS staff_email, s.phone AS staff_phone,
             c.id AS customer_id, c.full_name AS customer_name, c.email AS customer_email,
-            o.recipient_name, o.recipient_phone, o.shipping_address, o.payment_method,
+            o.recipient_name, o.recipient_phone, o.shipping_address, o.payment_method, o.payment_status,
+            o.subtotal_amount, o.shipping_fee, o.discount_amount, o.voucher_code,
             o.order_date, o.status AS order_status, o.note AS order_note
      FROM invoices i
      INNER JOIN orders o ON o.id = i.order_id
@@ -136,7 +189,12 @@ const getInvoiceById = asyncHandler(async (req, res) => {
       invoice_code: header.invoice_code,
       order_id: header.order_id,
       issued_date: header.issued_date,
+      subtotal_amount: Number(header.subtotal_amount),
+      shipping_fee: Number(header.shipping_fee),
+      discount_amount: Number(header.discount_amount),
+      voucher_code: header.voucher_code || null,
       total_amount: Number(header.invoice_total_amount),
+      payment_status: header.payment_status,
       note: header.invoice_note,
     },
     staff: {
@@ -154,6 +212,7 @@ const getInvoiceById = asyncHandler(async (req, res) => {
       recipient_phone: header.recipient_phone,
       shipping_address: header.shipping_address,
       payment_method: header.payment_method,
+      payment_status: header.payment_status,
       order_date: header.order_date,
       order_status: header.order_status,
       order_note: header.order_note,
