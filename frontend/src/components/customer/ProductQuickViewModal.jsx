@@ -112,12 +112,13 @@ export function ProductQuickViewModal({ product: initialProduct, onClose, onAdde
     if (isOutOfStock || isMaxInCart) return;
     const result = addToCart(resolved, quantity);
     if (result.ok) {
-      toast.success(`Đã thêm ${quantity} "${resolved.name}" vào giỏ hàng.`, {
-        title: 'Lumière Beauté',
-      });
       onClose();
       if (typeof onAddedToCart === 'function') {
         onAddedToCart(resolved);
+      } else {
+        toast.success(`Đã thêm ${quantity} "${resolved.name}" vào giỏ hàng.`, {
+          title: 'Lumière Beauté',
+        });
       }
     }
   };
@@ -302,13 +303,13 @@ export function ProductQuickViewModal({ product: initialProduct, onClose, onAdde
 
             <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
               {/* Stepper số lượng */}
-              <div className="inline-flex h-11 items-center justify-between rounded-xl border border-stone-300 bg-white px-1 sm:w-32 shrink-0">
+              <div className="inline-flex h-11 items-center justify-between rounded-full border border-stone-300 bg-white px-1 sm:w-32 shrink-0">
                 <button
                   type="button"
                   onClick={handleDecrease}
                   disabled={isOutOfStock || isMaxInCart || quantity <= 1}
                   aria-label="Giảm số lượng"
-                  className="flex h-9 w-9 items-center justify-center rounded-lg text-stone-700 transition-colors hover:bg-stone-100 disabled:cursor-not-allowed disabled:opacity-35"
+                  className="flex h-9 w-9 items-center justify-center rounded-full text-stone-700 transition-colors hover:bg-stone-100 disabled:cursor-not-allowed disabled:opacity-35"
                 >
                   <Minus className="h-3.5 w-3.5" />
                 </button>
@@ -320,7 +321,7 @@ export function ProductQuickViewModal({ product: initialProduct, onClose, onAdde
                   onClick={handleIncrease}
                   disabled={isOutOfStock || isMaxInCart || quantity >= maxAddable}
                   aria-label="Tăng số lượng"
-                  className="flex h-9 w-9 items-center justify-center rounded-lg text-stone-700 transition-colors hover:bg-stone-100 disabled:cursor-not-allowed disabled:opacity-35"
+                  className="flex h-9 w-9 items-center justify-center rounded-full text-stone-700 transition-colors hover:bg-stone-100 disabled:cursor-not-allowed disabled:opacity-35"
                 >
                   <Plus className="h-3.5 w-3.5" />
                 </button>
@@ -331,7 +332,7 @@ export function ProductQuickViewModal({ product: initialProduct, onClose, onAdde
                 type="button"
                 onClick={handleAdd}
                 disabled={isOutOfStock || isMaxInCart}
-                className={`flex h-11 flex-1 items-center justify-center gap-2 rounded-xl px-5 text-xs sm:text-sm font-semibold uppercase tracking-wider transition-all ${
+                className={`flex h-11 flex-1 items-center justify-center gap-2 rounded-full px-5 text-xs sm:text-sm font-semibold uppercase tracking-wider transition-all ${
                   isOutOfStock
                     ? 'cursor-not-allowed bg-stone-100 text-stone-400 border border-stone-200'
                     : isMaxInCart
@@ -361,7 +362,7 @@ export function ProductQuickViewModal({ product: initialProduct, onClose, onAdde
                 aria-label={wishlisted ? 'Bỏ khỏi danh sách yêu thích' : 'Thêm vào danh sách yêu thích'}
                 aria-pressed={wishlisted}
                 title={wishlisted ? 'Bỏ yêu thích' : 'Thêm vào yêu thích'}
-                className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border transition-all ${
+                className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full border transition-all ${
                   wishlisted
                     ? 'border-rose-200 bg-rose-50 text-rose-600 hover:bg-rose-100'
                     : 'border-stone-300 bg-white text-stone-600 hover:border-rose-300 hover:bg-rose-50 hover:text-rose-600'

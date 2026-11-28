@@ -101,7 +101,7 @@ export function CartPage() {
   return (
     <div className="pb-20">
       {/* Header & Checkout Progress Stepper */}
-      <div className="border-b border-champagne-200/80 bg-gradient-to-br from-champagne-50 via-white to-lumiere-50/50">
+      <div className="border-b border-stone-200/80 bg-white">
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-7 sm:py-9">
           <nav
             aria-label="Breadcrumb"
@@ -307,7 +307,7 @@ export function CartPage() {
                           {/* Subtotal */}
                           <div className="min-w-[105px] text-right">
                             <span className="block text-[11px] text-stone-400">Thành tiền</span>
-                            <span className="text-base font-extrabold text-lumiere-700">
+                            <span className="text-base font-extrabold text-stone-950">
                               {formatCurrency(item.price * item.quantity)}
                             </span>
                           </div>
@@ -347,7 +347,7 @@ export function CartPage() {
             </div>
 
             {/* Right Column: Sticky Order Summary */}
-            <div className="lg:col-span-4 sticky top-24">
+            <div className="lg:col-span-4 sticky top-32">
               <div className="rounded-3xl border border-stone-200/90 bg-white p-6 sm:p-7 shadow-lg shadow-stone-950/[0.04] space-y-5">
                 <h2 className="font-serif text-xl font-bold text-stone-950 border-b border-stone-100 pb-3.5">
                   Tóm Tắt Đơn Hàng
@@ -376,7 +376,7 @@ export function CartPage() {
                   <div className="border-t border-stone-100 pt-4 flex items-baseline justify-between">
                     <span className="text-base font-bold text-stone-950">Tổng thanh toán</span>
                     <div className="text-right">
-                      <span className="block text-2xl font-extrabold text-lumiere-700">
+                      <span className="block text-2xl font-extrabold text-stone-950">
                         {formatCurrency(estimatedTotal)}
                       </span>
                       <span className="text-[11px] text-stone-400">

@@ -15,7 +15,6 @@ import { ProductImage } from '../../components/common/ProductImage';
 import { openCartDrawer } from '../../components/customer/CartDrawer';
 import { useCart } from '../../contexts/CartContext';
 import { useCustomerAuth } from '../../contexts/PortalAuthContext';
-import { useToast } from '../../contexts/ToastContext';
 import { useWishlist } from '../../contexts/WishlistContext';
 import { formatCurrency } from '../../utils/format';
 
@@ -23,7 +22,6 @@ export function WishlistPage() {
   const { isAuthenticated } = useCustomerAuth();
   const { wishlistItems, loading, toggleWishlist } = useWishlist();
   const { addToCart, getItemQuantity } = useCart();
-  const toast = useToast();
 
   const handleAddToCart = (product) => {
     const stock = Math.max(0, Number(product.stock_quantity ?? 0));
@@ -32,7 +30,6 @@ export function WishlistPage() {
 
     const result = addToCart(product, 1);
     if (result.ok) {
-      toast.success(result.message, { title: 'Lumière Beauté' });
       openCartDrawer({ product });
     }
   };
@@ -40,7 +37,7 @@ export function WishlistPage() {
   return (
     <div className="pb-20">
       {/* Header Banner */}
-      <div className="border-b border-champagne-200/80 bg-gradient-to-br from-champagne-50 via-white to-lumiere-50/50">
+      <div className="bg-white border-b border-stone-200/80">
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-7 sm:py-9">
           <nav
             aria-label="Breadcrumb"
@@ -213,7 +210,7 @@ export function WishlistPage() {
                         type="button"
                         disabled={isOutOfStock || isMaxInCart}
                         onClick={() => handleAddToCart({ ...product, id: prodId })}
-                        className={`flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl px-3 py-2.5 text-xs font-bold transition-colors ${
+                        className={`flex-1 inline-flex items-center justify-center gap-1.5 rounded-full px-3 py-2.5 text-xs font-bold transition-colors ${
                           isOutOfStock
                             ? 'cursor-not-allowed bg-stone-100 text-stone-400'
                             : isMaxInCart

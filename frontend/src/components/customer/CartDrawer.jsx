@@ -29,9 +29,9 @@ export function openCartDrawer(detail = {}) {
 }
 
 const EMPTY_SUGGESTIONS = [
-  { label: 'Chăm sóc da khoa học', to: '/products?category_id=1' },
-  { label: 'Trang điểm & Son môi', to: '/products?category_id=2' },
-  { label: 'Chống nắng phổ rộng', to: '/products?category_id=3' },
+  { label: 'Hàng mới lên kệ', to: '/products?sort=newest' },
+  { label: 'Serum & Chăm sóc da', to: '/products?search=Serum' },
+  { label: 'Son môi cao cấp', to: '/products?search=Son' },
   { label: 'Ưu đãi dưới 300K', to: '/products?max_price=300000' },
 ];
 
@@ -347,7 +347,7 @@ export function CartDrawer({ isOpen, onClose }) {
                 type="button"
                 disabled={syncing || hasOutOfStockItems}
                 onClick={handleCheckout}
-                className="flex w-full items-center justify-center gap-2 rounded-xl bg-stone-950 px-4 py-3 text-xs sm:text-sm font-semibold uppercase tracking-wider text-white shadow-sm transition-colors hover:bg-lumiere-800 disabled:cursor-not-allowed disabled:opacity-50"
+                className="flex w-full items-center justify-center gap-2 rounded-full bg-stone-950 px-4 py-3 text-xs sm:text-sm font-semibold uppercase tracking-wider text-white shadow-sm transition-colors hover:bg-lumiere-800 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <span>Thanh toán ngay</span>
                 <ArrowRight className="h-4 w-4" />
@@ -356,7 +356,7 @@ export function CartDrawer({ isOpen, onClose }) {
               <Link
                 to="/cart"
                 onClick={onClose}
-                className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-stone-300 bg-white px-4 py-2.5 text-xs font-semibold text-stone-800 transition-colors hover:border-stone-900 hover:bg-stone-50"
+                className="flex w-full items-center justify-center gap-1.5 rounded-full border border-stone-300 bg-white px-4 py-2.5 text-xs font-semibold text-stone-800 transition-colors hover:border-stone-900 hover:bg-stone-50"
               >
                 <span>Xem chi tiết giỏ hàng</span>
               </Link>

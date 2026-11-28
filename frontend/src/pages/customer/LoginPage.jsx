@@ -141,9 +141,6 @@ export function LoginPage() {
         <div className="lg:col-span-7 p-7 sm:p-10 lg:p-12 flex flex-col justify-center">
           <div className="max-w-md mx-auto w-full">
             <div className="space-y-2">
-              <span className="text-xs font-bold uppercase tracking-[0.22em] text-lumiere-700">
-                Member Sign In
-              </span>
               <h2 className="font-serif text-2xl sm:text-3xl font-bold text-stone-950">
                 Đăng Nhập Tài Khoản
               </h2>

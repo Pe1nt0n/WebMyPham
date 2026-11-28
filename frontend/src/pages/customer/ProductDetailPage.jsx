@@ -10,7 +10,6 @@ import {
   Clock,
   Droplets,
   Gift,
-  Globe2,
   Heart,
   Minus,
   PackageCheck,
@@ -21,7 +20,9 @@ import {
   Sparkles,
   Star,
   Truck,
+  X,
   Zap,
+  ZoomIn,
 } from 'lucide-react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import {
@@ -36,6 +37,7 @@ import { useCart } from '../../contexts/CartContext';
 import { useToast } from '../../contexts/ToastContext';
 import { useWishlist } from '../../contexts/WishlistContext';
 import { formatCurrency, FREE_SHIPPING_THRESHOLD } from '../../utils/format';
+import { useModalDialog } from '../../utils/useModalDialog';
 
 const DETAIL_TABS = [
   { id: 'benefits', label: 'Công dụng & Thành phần nổi bật' },
@@ -161,6 +163,10 @@ export function ProductDetailPage() {
   const [error, setError] = useState('');
   const [quantity, setQuantity] = useState(1);
   const [activeTab, setActiveTab] = useState('benefits');
+  const [lightboxOpen, setLightboxOpen] = useState(false);
+
+  const closeLightbox = useCallback(() => setLightboxOpen(false), []);
+  useModalDialog({ isOpen: lightboxOpen, onClose: closeLightbox });
 
   // Tóm tắt điểm đánh giá đồng bộ từ ProductReviewsSection
   const [reviewSummary, setReviewSummary] = useState({
@@ -196,6 +202,7 @@ export function ProductDetailPage() {
     });
     setQuantity(1);
     setActiveTab('benefits');
+    setLightboxOpen(false);
 
     if (typeof window !== 'undefined') {
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -207,6 +214,8 @@ export function ProductDetailPage() {
         const detail = res.data?.data;
         setProduct(detail);
 
+        let relatedIdSet = new Set();
+
         // Tải các sản phẩm tương tự cùng danh mục
         if (detail?.category_id) {
           try {
@@ -215,9 +224,11 @@ export function ProductDetailPage() {
               signal: controller.signal,
             });
             const list = Array.isArray(relRes.data?.data) ? relRes.data.data : [];
-            setRelatedProducts(
-              list.filter((item) => Number(item.id) !== Number(detail.id)).slice(0, 4)
-            );
+            const filteredRelated = list
+              .filter((item) => Number(item.id) !== Number(detail.id))
+              .slice(0, 4);
+            relatedIdSet = new Set(filteredRelated.map((item) => Number(item.id)));
+            setRelatedProducts(filteredRelated);
           } catch (relErr) {
             if (!isCanceledRequest(relErr)) {
               setRelatedProducts([]);
@@ -227,7 +238,7 @@ export function ProductDetailPage() {
           setRelatedProducts([]);
         }
 
-        // Tải các sản phẩm cùng thương hiệu để khách chọn tiếp không bị mất ngữ cảnh thương hiệu
+        // Tải các sản phẩm cùng thương hiệu (loại trừ sản phẩm hiện tại và các sản phẩm đã xuất hiện ở kệ trên)
         if (detail?.brand_id) {
           try {
             const bRes = await publicApi.get('/products', {
@@ -236,7 +247,12 @@ export function ProductDetailPage() {
             });
             const bList = Array.isArray(bRes.data?.data) ? bRes.data.data : [];
             setBrandProducts(
-              bList.filter((item) => Number(item.id) !== Number(detail.id)).slice(0, 4)
+              bList
+                .filter(
+                  (item) =>
+                    Number(item.id) !== Number(detail.id) && !relatedIdSet.has(Number(item.id))
+                )
+                .slice(0, 4)
             );
           } catch (bErr) {
             if (!isCanceledRequest(bErr)) {
@@ -325,9 +341,6 @@ export function ProductDetailPage() {
     if (!product || maxAddable <= 0) return;
     const result = addToCart(product, quantity);
     if (result.ok) {
-      toast.success(`Đã thêm ${quantity} "${product.name}" vào túi mua sắm!`, {
-        title: 'Lumière Beauté',
-      });
       setQuantity(1);
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('lumiere:open-cart-drawer'));
@@ -451,15 +464,17 @@ export function ProductDetailPage() {
               </span>
             </nav>
 
-            {/* Nút quay lại nhanh giữ nguyên bộ lọc thương hiệu không bị reset */}
+            {/* Nút quay lại giữ nguyên ngữ cảnh bộ lọc / tìm kiếm trước đó */}
             <button
               type="button"
               onClick={() => {
+                if (typeof window !== 'undefined' && window.history.length > 1) {
+                  navigate(-1);
+                  return;
+                }
                 const targetBrandId = location.state?.fromBrandId || product.brand_id;
                 if (targetBrandId) {
                   navigate(`/products?brand_id=${targetBrandId}`);
-                } else if (window.history.length > 1) {
-                  navigate(-1);
                 } else {
                   navigate('/products');
                 }
@@ -467,9 +482,7 @@ export function ProductDetailPage() {
               className="group inline-flex items-center gap-1.5 rounded-full border border-stone-200/90 bg-[#FAF8F5] px-3.5 py-1.5 text-xs font-semibold text-stone-700 transition-all hover:border-stone-900 hover:bg-white hover:text-stone-950 shrink-0 shadow-xs"
             >
               <ArrowLeft className="h-3.5 w-3.5 transition-transform group-hover:-translate-x-0.5" />
-              <span>
-                Quay lại {product.brand_name ? `sản phẩm ${product.brand_name}` : 'cửa hàng'}
-              </span>
+              <span>Quay lại</span>
             </button>
           </div>
         </div>
@@ -478,30 +491,41 @@ export function ProductDetailPage() {
       {/* Main Showcase Section */}
       <section className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 pt-8 sm:pt-10">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-start">
-          {/* LEFT COLUMN: Cream Luxury Gallery Frame + Authenticity Seal */}
-          <div className="lg:col-span-6 lg:sticky lg:top-24 space-y-4">
-            <div className="relative overflow-hidden rounded-3xl border border-champagne-200/80 bg-gradient-to-br from-champagne-50 via-stone-50 to-lumiere-50/40 p-4 sm:p-6 shadow-sm">
-              <div className="relative aspect-square overflow-hidden rounded-2xl bg-champagne-50/80 ring-1 ring-stone-900/5">
+          {/* LEFT COLUMN: Cream Luxury Gallery Frame + Click-to-Zoom */}
+          <div className="lg:col-span-6 lg:sticky lg:top-32 space-y-4">
+            <div className="relative overflow-hidden rounded-3xl border border-stone-200/80 bg-[#FAF8F5] p-4 sm:p-6">
+              <button
+                type="button"
+                onClick={() => setLightboxOpen(true)}
+                aria-label={`Phóng to ảnh sản phẩm ${product.name}`}
+                className="group relative block w-full aspect-square overflow-hidden rounded-2xl bg-white ring-1 ring-stone-900/5 cursor-zoom-in focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-stone-950"
+              >
                 <ProductImage
                   src={product.image_url}
                   alt={product.name}
                   loading="eager"
                   showFallbackCaption
-                  className="h-full w-full transition-transform duration-700 hover:scale-105"
+                  className="h-full w-full transition-transform duration-700 group-hover:scale-105"
                 />
 
                 {/* Top-Left Official Authenticity Badge */}
-                <div className="absolute left-3.5 top-3.5 inline-flex items-center gap-1.5 rounded-full bg-white/95 px-3 py-1.5 text-[11px] font-bold text-stone-900 shadow-sm ring-1 ring-stone-900/5 backdrop-blur-md">
+                <span className="absolute left-3.5 top-3.5 inline-flex items-center gap-1.5 rounded-full bg-white/95 px-3 py-1.5 text-[11px] font-bold text-stone-900 shadow-sm ring-1 ring-stone-900/5 backdrop-blur-md">
                   <BadgeCheck className="h-3.5 w-3.5 text-lumiere-700 shrink-0" />
                   <span>100% Chính Ngạch</span>
-                </div>
+                </span>
 
                 {/* Top-Right Volume Tag */}
                 {product.volume && (
-                  <div className="absolute right-3.5 top-3.5 rounded-full bg-stone-950/80 px-3 py-1 text-[11px] font-semibold text-champagne-100 backdrop-blur-md">
+                  <span className="absolute right-3.5 top-3.5 rounded-full bg-stone-950/80 px-3 py-1 text-[11px] font-semibold text-champagne-100 backdrop-blur-md">
                     {product.volume}
-                  </div>
+                  </span>
                 )}
+
+                {/* Bottom-Right Subtle Zoom Indicator */}
+                <span className="absolute bottom-3.5 right-3.5 inline-flex items-center gap-1.5 rounded-full bg-white/90 px-3 py-1.5 text-[11px] font-semibold text-stone-700 shadow-sm ring-1 ring-stone-900/5 backdrop-blur-md opacity-85 transition-opacity group-hover:opacity-100">
+                  <ZoomIn className="h-3.5 w-3.5 text-stone-700" />
+                  <span>Phóng to</span>
+                </span>
 
                 {isOutOfStock && (
                   <div className="absolute inset-0 bg-stone-950/40 backdrop-blur-[1.5px] flex items-center justify-center">
@@ -510,7 +534,7 @@ export function ProductDetailPage() {
                     </span>
                   </div>
                 )}
-              </div>
+              </button>
             </div>
 
             {/* Subtle Boutique Assurance Trio under Gallery */}
@@ -533,23 +557,25 @@ export function ProductDetailPage() {
           {/* RIGHT COLUMN: Luxury Buy Box & Specifications */}
           <div className="lg:col-span-6 space-y-6">
             {/* Brand + Origin + SKU */}
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex flex-wrap items-center gap-2 text-stone-500">
                 <Link
                   to={`/products?brand_id=${product.brand_id}`}
-                  className="inline-flex items-center gap-1.5 rounded-full bg-stone-950 px-3.5 py-1 text-xs font-bold uppercase tracking-wider text-white hover:bg-lumiere-800 transition-colors"
+                  className="font-bold uppercase tracking-[0.14em] text-stone-950 hover:text-lumiere-700 transition-colors"
                 >
-                  <span>{product.brand_name || 'Lumière'}</span>
+                  {product.brand_name || 'Lumière'}
                 </Link>
                 {product.brand_origin && (
-                  <span className="inline-flex items-center gap-1 rounded-full border border-champagne-300/80 bg-champagne-50 px-3 py-1 text-xs font-semibold text-champagne-900">
-                    <Globe2 className="h-3 w-3 text-champagne-700" />
-                    <span>Xuất xứ: {product.brand_origin}</span>
-                  </span>
+                  <>
+                    <span aria-hidden="true" className="text-stone-300">
+                      •
+                    </span>
+                    <span className="font-medium text-stone-600">{product.brand_origin}</span>
+                  </>
                 )}
               </div>
 
-              <span className="text-xs font-medium text-stone-400">Mã SP: {skuCode}</span>
+              <span className="font-medium text-stone-400">Mã SP: {skuCode}</span>
             </div>
 
             {/* Large Serif Product Name */}
@@ -626,31 +652,22 @@ export function ProductDetailPage() {
               </div>
             </div>
 
-            {/* Refined Price Box & Aesthetic Stock Bar */}
-            <div className="rounded-3xl border border-champagne-200/90 bg-gradient-to-br from-champagne-50/70 via-white to-lumiere-50/50 p-5 sm:p-6 space-y-4">
-              <div className="flex flex-wrap items-end justify-between gap-3">
-                <div>
-                  <span className="block text-[11px] font-bold uppercase tracking-widest text-stone-400">
-                    Giá niêm yết chính hãng
-                  </span>
-                  <div className="mt-1 flex items-baseline gap-2.5">
-                    <span className="text-3xl sm:text-4xl font-extrabold tracking-tight text-lumiere-700">
-                      {formatCurrency(product.price)}
-                    </span>
-                    <span className="rounded-md bg-stone-100 px-2 py-0.5 text-[11px] font-medium text-stone-600">
-                      Đã gồm VAT
-                    </span>
-                  </div>
-                </div>
-
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-white px-3 py-1.5 text-xs font-semibold text-stone-700 shadow-sm ring-1 ring-stone-200/80">
-                  <Gift className="h-3.5 w-3.5 text-lumiere-600" />
-                  <span>Tặng kèm Sample dưỡng da</span>
+            {/* Refined Flat Price Box & Stock Status */}
+            <div className="rounded-2xl border border-stone-200/80 bg-[#FAF8F5] p-5 sm:p-6 space-y-4">
+              <div>
+                <span className="block text-[11px] font-bold uppercase tracking-widest text-stone-400">
+                  Giá niêm yết chính hãng
                 </span>
+                <div className="mt-1 flex flex-wrap items-baseline gap-2.5">
+                  <span className="text-3xl sm:text-4xl font-extrabold tracking-tight text-stone-950">
+                    {formatCurrency(product.price)}
+                  </span>
+                  <span className="text-xs font-medium text-stone-500">Đã gồm VAT</span>
+                </div>
               </div>
 
-              {/* Aesthetic Stock Status Indicator */}
-              <div className="border-t border-champagne-200/70 pt-3.5 space-y-2">
+              {/* Stock Status & Boutique Perks */}
+              <div className="border-t border-stone-200/80 pt-3.5 space-y-2.5">
                 {isOutOfStock ? (
                   <div className="flex items-center gap-2 text-xs sm:text-sm font-semibold text-stone-500">
                     <span className="h-2 w-2 rounded-full bg-stone-400" />
@@ -667,26 +684,32 @@ export function ProductDetailPage() {
                     </div>
                     <div className="h-1.5 w-full overflow-hidden rounded-full bg-amber-100">
                       <div
-                        className="h-full rounded-full bg-gradient-to-r from-amber-500 to-orange-500 transition-all duration-500"
+                        className="h-full rounded-full bg-amber-500 transition-all duration-500"
                         style={{ width: `${lowStockPercent}%` }}
                       />
                     </div>
                   </div>
                 ) : (
-                  <div className="flex items-center justify-between gap-2 text-xs sm:text-sm">
-                    <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-700">
-                      <PackageCheck className="h-4 w-4 text-emerald-600 shrink-0" />
-                      <span>Còn {stock} sản phẩm sẵn sàng giao ngay</span>
-                    </span>
-                    <span className="text-xs text-stone-500">
-                      Miễn phí giao đơn từ {formatCurrency(FREE_SHIPPING_THRESHOLD)}
-                    </span>
+                  <div className="flex items-center gap-1.5 text-xs sm:text-sm font-semibold text-emerald-700">
+                    <PackageCheck className="h-4 w-4 text-emerald-600 shrink-0" />
+                    <span>Còn {stock} sản phẩm sẵn sàng giao ngay</span>
                   </div>
                 )}
 
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-stone-600">
+                  <span className="inline-flex items-center gap-1.5">
+                    <Gift className="h-3.5 w-3.5 text-lumiere-700 shrink-0" />
+                    <span>Tặng kèm Sample dưỡng da</span>
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <Truck className="h-3.5 w-3.5 text-stone-500 shrink-0" />
+                    <span>Miễn phí giao đơn từ {formatCurrency(FREE_SHIPPING_THRESHOLD)}</span>
+                  </span>
+                </div>
+
                 {inCartQty > 0 && (
-                  <p className="rounded-xl bg-lumiere-50/90 border border-lumiere-100 px-3 py-2 text-xs font-medium text-lumiere-900">
-                    Trong giỏ hàng của bạn đang có <strong>{inCartQty}</strong> sản phẩm này
+                  <p className="rounded-xl bg-white border border-stone-200/80 px-3 py-2 text-xs font-medium text-stone-700">
+                    Trong giỏ hàng của bạn đang có <strong className="text-stone-950">{inCartQty}</strong> sản phẩm này
                     {maxAddable > 0
                       ? ` (có thể chọn thêm tối đa ${maxAddable} sản phẩm).`
                       : ' (đã đạt số lượng tối đa hiện có).'}
@@ -811,7 +834,7 @@ export function ProductDetailPage() {
                   className={`flex-1 inline-flex items-center justify-center gap-2 rounded-full px-6 py-4 text-sm font-bold transition-all ${
                     isOutOfStock
                       ? 'cursor-not-allowed bg-stone-200 text-stone-400'
-                      : 'bg-lumiere-700 text-white shadow-lg shadow-lumiere-800/25 hover:bg-lumiere-800 active:scale-[0.99]'
+                      : 'bg-stone-950 text-white shadow-lg shadow-stone-950/20 hover:bg-lumiere-800 active:scale-[0.99]'
                   }`}
                 >
                   <Zap className="h-4 w-4 shrink-0" />
@@ -1042,14 +1065,9 @@ export function ProductDetailPage() {
         {relatedProducts.length > 0 && (
           <div className="mt-16">
             <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-7">
-              <div>
-                <span className="text-xs font-bold uppercase tracking-[0.2em] text-lumiere-700">
-                  Complete Your Routine
-                </span>
-                <h2 className="mt-1.5 font-serif text-2xl sm:text-3xl font-bold text-stone-950">
-                  Sản Phẩm Tương Tự Cùng Chu Trình Dưỡng Da
-                </h2>
-              </div>
+              <h2 className="font-serif text-2xl sm:text-3xl font-bold text-stone-950">
+                Sản Phẩm Tương Tự Cùng Chu Trình Dưỡng Da
+              </h2>
               <Link
                 to={`/products?category_id=${product.category_id}`}
                 className="inline-flex items-center gap-1.5 text-sm font-semibold text-lumiere-800 hover:text-lumiere-600 transition-colors"
@@ -1071,14 +1089,9 @@ export function ProductDetailPage() {
         {brandProducts.length > 0 && (
           <div className="mt-16 pt-12 border-t border-stone-200/80">
             <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-7">
-              <div>
-                <span className="text-xs font-bold uppercase tracking-[0.2em] text-lumiere-700">
-                  From {product.brand_name || 'Brand Boutique'}
-                </span>
-                <h2 className="mt-1.5 font-serif text-2xl sm:text-3xl font-bold text-stone-950">
-                  Sản Phẩm Cùng Thương Hiệu {product.brand_name}
-                </h2>
-              </div>
+              <h2 className="font-serif text-2xl sm:text-3xl font-bold text-stone-950">
+                Sản Phẩm Cùng Thương Hiệu {product.brand_name}
+              </h2>
               {product.brand_id && (
                 <Link
                   to={`/products?brand_id=${product.brand_id}`}
@@ -1098,6 +1111,54 @@ export function ProductDetailPage() {
           </div>
         )}
       </section>
+
+      {/* Lightbox phóng to ảnh sản phẩm */}
+      {lightboxOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Xem ảnh phóng to: ${product.name}`}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/85 p-4 sm:p-8 backdrop-blur-sm animate-fade-in"
+          onClick={closeLightbox}
+        >
+          <div
+            className="relative w-full max-w-3xl overflow-hidden rounded-3xl bg-white p-3 sm:p-4 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              onClick={closeLightbox}
+              aria-label="Đóng ảnh phóng to"
+              className="absolute right-4 top-4 z-10 flex h-10 w-10 items-center justify-center rounded-full bg-stone-950/80 text-white hover:bg-stone-950 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-lumiere-500"
+            >
+              <X className="h-5 w-5" />
+            </button>
+            <div className="aspect-square max-h-[76vh] mx-auto overflow-hidden rounded-2xl bg-[#FAF8F5]">
+              <ProductImage
+                src={product.image_url}
+                alt={product.name}
+                loading="eager"
+                className="h-full w-full object-contain"
+              />
+            </div>
+            <div className="mt-3 flex items-center justify-between gap-4 px-2 pb-1">
+              <div className="min-w-0">
+                {product.brand_name && (
+                  <p className="text-[11px] font-bold uppercase tracking-widest text-stone-400">
+                    {product.brand_name}
+                  </p>
+                )}
+                <p className="truncate font-serif text-base font-bold text-stone-950">
+                  {product.name}
+                </p>
+              </div>
+              <span className="shrink-0 text-sm font-extrabold text-stone-950">
+                {formatCurrency(product.price)}
+              </span>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

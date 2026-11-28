@@ -38,6 +38,7 @@ export function ProfilePage() {
   });
   const [savingProfile, setSavingProfile] = useState(false);
   const [profileError, setProfileError] = useState('');
+  const [profileFieldErrors, setProfileFieldErrors] = useState({});
 
   // Form đổi mật khẩu
   const [pwForm, setPwForm] = useState({
@@ -48,6 +49,27 @@ export function ProfilePage() {
   const [showPasswords, setShowPasswords] = useState(false);
   const [savingPassword, setSavingPassword] = useState(false);
   const [passwordError, setPasswordError] = useState('');
+  const [pwFieldErrors, setPwFieldErrors] = useState({});
+
+  const clearProfileFieldError = (field) => {
+    setProfileFieldErrors((prev) => {
+      if (!prev[field]) return prev;
+      const next = { ...prev };
+      delete next[field];
+      return next;
+    });
+    if (profileError) setProfileError('');
+  };
+
+  const clearPwFieldError = (field) => {
+    setPwFieldErrors((prev) => {
+      if (!prev[field]) return prev;
+      const next = { ...prev };
+      delete next[field];
+      return next;
+    });
+    if (passwordError) setPasswordError('');
+  };
 
   useEffect(() => {
     if (!user) return;
@@ -62,22 +84,27 @@ export function ProfilePage() {
   const handleSaveProfile = async (event) => {
     event.preventDefault();
     setProfileError('');
+    setProfileFieldErrors({});
 
     const fullName = profileForm.full_name.trim();
     const email = profileForm.email.trim().toLowerCase();
     const phone = profileForm.phone.trim();
     const address = profileForm.address.trim();
 
+    const fieldErrors = {};
     if (!fullName) {
-      setProfileError('Vui lòng nhập họ và tên của bạn.');
-      return;
+      fieldErrors.full_name = 'Vui lòng nhập họ và tên của bạn.';
     }
     if (!isValidEmail(email)) {
-      setProfileError('Địa chỉ email không đúng định dạng.');
-      return;
+      fieldErrors.email = 'Địa chỉ email không đúng định dạng.';
     }
     if (phone && !isValidPhone(phone)) {
-      setProfileError('Số điện thoại không hợp lệ (8–15 chữ số).');
+      fieldErrors.phone = 'Số điện thoại không hợp lệ (8–15 chữ số).';
+    }
+
+    if (Object.keys(fieldErrors).length > 0) {
+      setProfileFieldErrors(fieldErrors);
+      setProfileError(Object.values(fieldErrors)[0]);
       return;
     }
 
@@ -102,21 +129,28 @@ export function ProfilePage() {
   const handleSavePassword = async (event) => {
     event.preventDefault();
     setPasswordError('');
+    setPwFieldErrors({});
 
-    if (!pwForm.current_password || !pwForm.new_password) {
-      setPasswordError('Vui lòng nhập đầy đủ mật khẩu hiện tại và mật khẩu mới.');
-      return;
+    const fieldErrors = {};
+    if (!pwForm.current_password) {
+      fieldErrors.current_password = 'Vui lòng nhập mật khẩu hiện tại.';
     }
-    if (pwForm.new_password.length < 6) {
-      setPasswordError('Mật khẩu mới phải có tối thiểu 6 ký tự.');
-      return;
+    if (!pwForm.new_password) {
+      fieldErrors.new_password = 'Vui lòng nhập mật khẩu mới.';
+    } else if (pwForm.new_password.length < 6) {
+      fieldErrors.new_password = 'Mật khẩu mới phải có tối thiểu 6 ký tự.';
+    } else if (pwForm.current_password && pwForm.current_password === pwForm.new_password) {
+      fieldErrors.new_password = 'Mật khẩu mới cần khác với mật khẩu hiện tại.';
     }
-    if (pwForm.new_password !== pwForm.confirm_password) {
-      setPasswordError('Mật khẩu xác nhận không khớp với mật khẩu mới.');
-      return;
+    if (!pwForm.confirm_password) {
+      fieldErrors.confirm_password = 'Vui lòng xác nhận mật khẩu mới.';
+    } else if (pwForm.new_password !== pwForm.confirm_password) {
+      fieldErrors.confirm_password = 'Mật khẩu xác nhận không khớp với mật khẩu mới.';
     }
-    if (pwForm.current_password === pwForm.new_password) {
-      setPasswordError('Mật khẩu mới cần khác với mật khẩu hiện tại.');
+
+    if (Object.keys(fieldErrors).length > 0) {
+      setPwFieldErrors(fieldErrors);
+      setPasswordError(Object.values(fieldErrors)[0]);
       return;
     }
 
@@ -144,7 +178,7 @@ export function ProfilePage() {
   return (
     <div className="pb-20">
       {/* Header Banner */}
-      <div className="border-b border-champagne-200/80 bg-gradient-to-br from-champagne-50 via-white to-lumiere-50/50">
+      <div className="bg-white border-b border-stone-200/80">
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-7 sm:py-9">
           <nav
             aria-label="Breadcrumb"
@@ -182,11 +216,10 @@ export function ProfilePage() {
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 pt-8">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
           {/* Left Column: Lumière Beauty Club Membership Card */}
-          <div className="lg:col-span-4 space-y-5 lg:sticky lg:top-24">
+          <div className="lg:col-span-4 space-y-5 lg:sticky lg:top-32">
             <div className="overflow-hidden rounded-3xl border border-stone-200/80 bg-white shadow-sm">
               {/* Luxury Dark Membership Crest */}
-              <div className="relative overflow-hidden bg-gradient-to-br from-stone-950 via-lumiere-950 to-stone-900 p-6 text-white">
-                <div className="pointer-events-none absolute -right-10 -top-10 h-36 w-36 rounded-full bg-champagne-400/20 blur-2xl" />
+              <div className="relative overflow-hidden bg-stone-950 border-b border-champagne-300/20 p-6 text-white">
                 <div className="relative flex items-center justify-between text-[11px] font-bold uppercase tracking-[0.2em] text-champagne-200 mb-5">
                   <span className="inline-flex items-center gap-1.5">
                     <Crown className="h-3.5 w-3.5 text-champagne-300" />
@@ -271,6 +304,7 @@ export function ProfilePage() {
             {/* Section 1: Thông tin cá nhân & Sổ địa chỉ */}
             <form
               onSubmit={handleSaveProfile}
+              noValidate
               className="rounded-3xl border border-stone-200/80 bg-white p-6 sm:p-8 shadow-sm space-y-5"
             >
               <div className="border-b border-stone-100 pb-4">
@@ -306,13 +340,24 @@ export function ProfilePage() {
                       id="cust-prof-fullname"
                       type="text"
                       required
+                      aria-invalid={Boolean(profileFieldErrors.full_name)}
                       value={profileForm.full_name}
-                      onChange={(e) =>
-                        setProfileForm((prev) => ({ ...prev, full_name: e.target.value }))
-                      }
-                      className="w-full rounded-2xl border border-stone-200 bg-stone-50/40 pl-10 pr-3.5 py-3 text-sm text-stone-900 focus:border-stone-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-stone-900/10 transition-all"
+                      onChange={(e) => {
+                        setProfileForm((prev) => ({ ...prev, full_name: e.target.value }));
+                        clearProfileFieldError('full_name');
+                      }}
+                      className={`w-full rounded-2xl border pl-10 pr-3.5 py-3 text-sm text-stone-900 focus:bg-white focus:outline-none focus:ring-2 transition-all ${
+                        profileFieldErrors.full_name
+                          ? 'border-rose-400 bg-rose-50/40 focus:border-rose-500 focus:ring-rose-500/15'
+                          : 'border-stone-200 bg-stone-50/40 focus:border-stone-900 focus:ring-stone-900/10'
+                      }`}
                     />
                   </div>
+                  {profileFieldErrors.full_name && (
+                    <p className="mt-1.5 text-xs font-medium text-rose-600">
+                      {profileFieldErrors.full_name}
+                    </p>
+                  )}
                 </div>
 
                 <div>
@@ -328,13 +373,24 @@ export function ProfilePage() {
                       id="cust-prof-email"
                       type="email"
                       required
+                      aria-invalid={Boolean(profileFieldErrors.email)}
                       value={profileForm.email}
-                      onChange={(e) =>
-                        setProfileForm((prev) => ({ ...prev, email: e.target.value }))
-                      }
-                      className="w-full rounded-2xl border border-stone-200 bg-stone-50/40 pl-10 pr-3.5 py-3 text-sm text-stone-900 focus:border-stone-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-stone-900/10 transition-all"
+                      onChange={(e) => {
+                        setProfileForm((prev) => ({ ...prev, email: e.target.value }));
+                        clearProfileFieldError('email');
+                      }}
+                      className={`w-full rounded-2xl border pl-10 pr-3.5 py-3 text-sm text-stone-900 focus:bg-white focus:outline-none focus:ring-2 transition-all ${
+                        profileFieldErrors.email
+                          ? 'border-rose-400 bg-rose-50/40 focus:border-rose-500 focus:ring-rose-500/15'
+                          : 'border-stone-200 bg-stone-50/40 focus:border-stone-900 focus:ring-stone-900/10'
+                      }`}
                     />
                   </div>
+                  {profileFieldErrors.email && (
+                    <p className="mt-1.5 text-xs font-medium text-rose-600">
+                      {profileFieldErrors.email}
+                    </p>
+                  )}
                 </div>
               </div>
 
@@ -351,14 +407,25 @@ export function ProfilePage() {
                     <input
                       id="cust-prof-phone"
                       type="tel"
+                      aria-invalid={Boolean(profileFieldErrors.phone)}
                       value={profileForm.phone}
-                      onChange={(e) =>
-                        setProfileForm((prev) => ({ ...prev, phone: e.target.value }))
-                      }
+                      onChange={(e) => {
+                        setProfileForm((prev) => ({ ...prev, phone: e.target.value }));
+                        clearProfileFieldError('phone');
+                      }}
                       placeholder="Nhập số điện thoại liên hệ..."
-                      className="w-full rounded-2xl border border-stone-200 bg-stone-50/40 pl-10 pr-3.5 py-3 text-sm text-stone-900 focus:border-stone-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-stone-900/10 transition-all"
+                      className={`w-full rounded-2xl border pl-10 pr-3.5 py-3 text-sm text-stone-900 focus:bg-white focus:outline-none focus:ring-2 transition-all ${
+                        profileFieldErrors.phone
+                          ? 'border-rose-400 bg-rose-50/40 focus:border-rose-500 focus:ring-rose-500/15'
+                          : 'border-stone-200 bg-stone-50/40 focus:border-stone-900 focus:ring-stone-900/10'
+                      }`}
                     />
                   </div>
+                  {profileFieldErrors.phone && (
+                    <p className="mt-1.5 text-xs font-medium text-rose-600">
+                      {profileFieldErrors.phone}
+                    </p>
+                  )}
                 </div>
 
                 <div>
@@ -419,6 +486,7 @@ export function ProfilePage() {
             {/* Section 2: Bảo mật mật khẩu */}
             <form
               onSubmit={handleSavePassword}
+              noValidate
               className="rounded-3xl border border-stone-200/80 bg-white p-6 sm:p-8 shadow-sm space-y-5"
             >
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-100 pb-4">
@@ -465,14 +533,25 @@ export function ProfilePage() {
                       id="cust-prof-current-pw"
                       type={showPasswords ? 'text' : 'password'}
                       required
+                      aria-invalid={Boolean(pwFieldErrors.current_password)}
                       value={pwForm.current_password}
-                      onChange={(e) =>
-                        setPwForm((prev) => ({ ...prev, current_password: e.target.value }))
-                      }
+                      onChange={(e) => {
+                        setPwForm((prev) => ({ ...prev, current_password: e.target.value }));
+                        clearPwFieldError('current_password');
+                      }}
                       placeholder="••••••"
-                      className="w-full rounded-2xl border border-stone-200 bg-stone-50/40 pl-10 pr-3 py-3 text-sm text-stone-900 focus:border-stone-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-stone-900/10 transition-all"
+                      className={`w-full rounded-2xl border pl-10 pr-3 py-3 text-sm text-stone-900 focus:bg-white focus:outline-none focus:ring-2 transition-all ${
+                        pwFieldErrors.current_password
+                          ? 'border-rose-400 bg-rose-50/40 focus:border-rose-500 focus:ring-rose-500/15'
+                          : 'border-stone-200 bg-stone-50/40 focus:border-stone-900 focus:ring-stone-900/10'
+                      }`}
                     />
                   </div>
+                  {pwFieldErrors.current_password && (
+                    <p className="mt-1.5 text-xs font-medium text-rose-600">
+                      {pwFieldErrors.current_password}
+                    </p>
+                  )}
                 </div>
 
                 <div>
@@ -489,14 +568,25 @@ export function ProfilePage() {
                       type={showPasswords ? 'text' : 'password'}
                       required
                       minLength={6}
+                      aria-invalid={Boolean(pwFieldErrors.new_password)}
                       value={pwForm.new_password}
-                      onChange={(e) =>
-                        setPwForm((prev) => ({ ...prev, new_password: e.target.value }))
-                      }
+                      onChange={(e) => {
+                        setPwForm((prev) => ({ ...prev, new_password: e.target.value }));
+                        clearPwFieldError('new_password');
+                      }}
                       placeholder="Tối thiểu 6 ký tự"
-                      className="w-full rounded-2xl border border-stone-200 bg-stone-50/40 pl-10 pr-3 py-3 text-sm text-stone-900 focus:border-stone-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-stone-900/10 transition-all"
+                      className={`w-full rounded-2xl border pl-10 pr-3 py-3 text-sm text-stone-900 focus:bg-white focus:outline-none focus:ring-2 transition-all ${
+                        pwFieldErrors.new_password
+                          ? 'border-rose-400 bg-rose-50/40 focus:border-rose-500 focus:ring-rose-500/15'
+                          : 'border-stone-200 bg-stone-50/40 focus:border-stone-900 focus:ring-stone-900/10'
+                      }`}
                     />
                   </div>
+                  {pwFieldErrors.new_password && (
+                    <p className="mt-1.5 text-xs font-medium text-rose-600">
+                      {pwFieldErrors.new_password}
+                    </p>
+                  )}
                 </div>
 
                 <div>
@@ -513,14 +603,25 @@ export function ProfilePage() {
                       type={showPasswords ? 'text' : 'password'}
                       required
                       minLength={6}
+                      aria-invalid={Boolean(pwFieldErrors.confirm_password)}
                       value={pwForm.confirm_password}
-                      onChange={(e) =>
-                        setPwForm((prev) => ({ ...prev, confirm_password: e.target.value }))
-                      }
+                      onChange={(e) => {
+                        setPwForm((prev) => ({ ...prev, confirm_password: e.target.value }));
+                        clearPwFieldError('confirm_password');
+                      }}
                       placeholder="Nhập lại mật khẩu mới"
-                      className="w-full rounded-2xl border border-stone-200 bg-stone-50/40 pl-10 pr-3 py-3 text-sm text-stone-900 focus:border-stone-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-stone-900/10 transition-all"
+                      className={`w-full rounded-2xl border pl-10 pr-3 py-3 text-sm text-stone-900 focus:bg-white focus:outline-none focus:ring-2 transition-all ${
+                        pwFieldErrors.confirm_password
+                          ? 'border-rose-400 bg-rose-50/40 focus:border-rose-500 focus:ring-rose-500/15'
+                          : 'border-stone-200 bg-stone-50/40 focus:border-stone-900 focus:ring-stone-900/10'
+                      }`}
                     />
                   </div>
+                  {pwFieldErrors.confirm_password && (
+                    <p className="mt-1.5 text-xs font-medium text-rose-600">
+                      {pwFieldErrors.confirm_password}
+                    </p>
+                  )}
                 </div>
               </div>
 

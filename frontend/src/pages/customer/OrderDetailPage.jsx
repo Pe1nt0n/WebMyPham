@@ -140,7 +140,7 @@ export function OrderDetailPage() {
   return (
     <div className="pb-20">
       {/* Header Banner */}
-      <div className="border-b border-champagne-200/80 bg-gradient-to-br from-champagne-50 via-white to-lumiere-50/50">
+      <div className="bg-white border-b border-stone-200/80">
         <div className="mx-auto max-w-5xl px-4 sm:px-6 lg:px-8 py-7 sm:py-9">
           <nav
             aria-label="Breadcrumb"
@@ -464,7 +464,7 @@ export function OrderDetailPage() {
                 <span className="block text-[11px] font-bold uppercase tracking-wider text-stone-400">
                   Giá trị thanh toán trên hóa đơn
                 </span>
-                <span className="mt-0.5 block text-2xl font-extrabold text-lumiere-700">
+                <span className="mt-0.5 block text-2xl font-extrabold text-stone-950">
                   {formatCurrency(order.invoice?.total_amount ?? order.total_amount)}
                 </span>
               </div>
@@ -626,7 +626,7 @@ export function OrderDetailPage() {
                   )}
                   <div className="flex items-baseline justify-between border-t border-stone-100 pt-3.5">
                     <span className="text-base font-bold text-stone-950">Tổng thanh toán</span>
-                    <span className="text-2xl font-extrabold text-lumiere-700">
+                    <span className="text-2xl font-extrabold text-stone-950">
                       {formatCurrency(order.total_amount)}
                     </span>
                   </div>

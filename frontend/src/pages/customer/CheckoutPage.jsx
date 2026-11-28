@@ -71,6 +71,9 @@ export function CheckoutPage() {
 
   // Đánh dấu đã đặt đơn thành công để tránh redirect ngược về /cart sau khi clearCart()
   const orderPlacedRef = useRef(false);
+  const recipientNameRef = useRef(null);
+  const recipientPhoneRef = useRef(null);
+  const shippingAddressRef = useRef(null);
 
   const [form, setForm] = useState({
     recipient_name: user?.full_name || '',
@@ -79,6 +82,7 @@ export function CheckoutPage() {
     payment_method: 'COD',
     note: '',
   });
+  const [fieldErrors, setFieldErrors] = useState({});
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState('');
 
@@ -237,11 +241,18 @@ export function CheckoutPage() {
       recipient_phone: user.phone || '',
       shipping_address: user.address || '',
     }));
+    setFieldErrors({});
     toast.info('Đã điền thông tin người nhận từ sổ địa chỉ thành viên.');
   };
 
   const handleChange = (field, value) => {
     setForm((prev) => ({ ...prev, [field]: value }));
+    setFieldErrors((prev) => {
+      if (!prev[field]) return prev;
+      const next = { ...prev };
+      delete next[field];
+      return next;
+    });
     if (submitError) setSubmitError('');
   };
 
@@ -253,20 +264,34 @@ export function CheckoutPage() {
     const recipientPhone = form.recipient_phone.trim();
     const shippingAddress = form.shipping_address.trim();
 
+    const nextFieldErrors = {};
     if (!recipientName) {
-      setSubmitError('Vui lòng nhập họ và tên người nhận hàng.');
-      return;
+      nextFieldErrors.recipient_name = 'Vui lòng nhập họ và tên người nhận hàng.';
     }
     if (!isValidPhone(recipientPhone)) {
-      setSubmitError('Vui lòng nhập số điện thoại liên hệ hợp lệ (8–15 chữ số).');
-      return;
+      nextFieldErrors.recipient_phone =
+        'Vui lòng nhập số điện thoại liên hệ hợp lệ (8–15 chữ số).';
     }
     if (!shippingAddress || shippingAddress.length < 5) {
-      setSubmitError(
-        'Vui lòng nhập địa chỉ giao hàng chi tiết (số nhà, tên đường, phường/xã, quận/huyện, tỉnh/thành).'
-      );
+      nextFieldErrors.shipping_address =
+        'Vui lòng nhập địa chỉ giao hàng chi tiết (số nhà, tên đường, phường/xã, quận/huyện, tỉnh/thành).';
+    }
+
+    if (Object.keys(nextFieldErrors).length > 0) {
+      setFieldErrors(nextFieldErrors);
+      const firstInvalidRef = nextFieldErrors.recipient_name
+        ? recipientNameRef
+        : nextFieldErrors.recipient_phone
+          ? recipientPhoneRef
+          : shippingAddressRef;
+      if (firstInvalidRef.current) {
+        firstInvalidRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        firstInvalidRef.current.focus();
+      }
       return;
     }
+
+    setFieldErrors({});
 
     setSubmitting(true);
     try {
@@ -349,7 +374,7 @@ export function CheckoutPage() {
   return (
     <div className="pb-20">
       {/* Header & 3-Step Checkout Stepper */}
-      <div className="border-b border-champagne-200/80 bg-gradient-to-br from-champagne-50 via-white to-lumiere-50/50">
+      <div className="border-b border-stone-200/80 bg-white">
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-7 sm:py-9">
           <nav
             aria-label="Breadcrumb"
@@ -385,6 +410,7 @@ export function CheckoutPage() {
       {/* Main Checkout Form & Sticky Order Summary */}
       <form
         onSubmit={handleSubmitOrder}
+        noValidate
         className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 pt-8"
       >
         {!submitError && (
@@ -455,15 +481,33 @@ export function CheckoutPage() {
                   <div className="relative">
                     <User className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-stone-400" />
                     <input
+                      ref={recipientNameRef}
                       id="checkout-recipient-name"
                       type="text"
                       required
+                      aria-invalid={Boolean(fieldErrors.recipient_name)}
+                      aria-describedby={
+                        fieldErrors.recipient_name ? 'checkout-recipient-name-error' : undefined
+                      }
                       value={form.recipient_name}
                       onChange={(e) => handleChange('recipient_name', e.target.value)}
                       placeholder="VD: Nguyễn Thảo Vy"
-                      className="w-full rounded-2xl border border-stone-200 bg-stone-50/40 pl-10 pr-3.5 py-3 text-sm text-stone-900 focus:border-stone-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-stone-900/10 transition-all"
+                      className={`w-full rounded-2xl border pl-10 pr-3.5 py-3 text-sm text-stone-900 focus:outline-none focus:ring-2 transition-all ${
+                        fieldErrors.recipient_name
+                          ? 'border-rose-400 bg-rose-50/40 focus:border-rose-500 focus:bg-white focus:ring-rose-500/15'
+                          : 'border-stone-200 bg-stone-50/40 focus:border-stone-900 focus:bg-white focus:ring-stone-900/10'
+                      }`}
                     />
                   </div>
+                  {fieldErrors.recipient_name && (
+                    <p
+                      id="checkout-recipient-name-error"
+                      role="alert"
+                      className="mt-1.5 text-xs font-medium text-rose-600"
+                    >
+                      {fieldErrors.recipient_name}
+                    </p>
+                  )}
                 </div>
 
                 <div>
@@ -476,15 +520,33 @@ export function CheckoutPage() {
                   <div className="relative">
                     <Phone className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-stone-400" />
                     <input
+                      ref={recipientPhoneRef}
                       id="checkout-recipient-phone"
                       type="tel"
                       required
+                      aria-invalid={Boolean(fieldErrors.recipient_phone)}
+                      aria-describedby={
+                        fieldErrors.recipient_phone ? 'checkout-recipient-phone-error' : undefined
+                      }
                       value={form.recipient_phone}
                       onChange={(e) => handleChange('recipient_phone', e.target.value)}
                       placeholder="VD: 0912345678"
-                      className="w-full rounded-2xl border border-stone-200 bg-stone-50/40 pl-10 pr-3.5 py-3 text-sm text-stone-900 focus:border-stone-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-stone-900/10 transition-all"
+                      className={`w-full rounded-2xl border pl-10 pr-3.5 py-3 text-sm text-stone-900 focus:outline-none focus:ring-2 transition-all ${
+                        fieldErrors.recipient_phone
+                          ? 'border-rose-400 bg-rose-50/40 focus:border-rose-500 focus:bg-white focus:ring-rose-500/15'
+                          : 'border-stone-200 bg-stone-50/40 focus:border-stone-900 focus:bg-white focus:ring-stone-900/10'
+                      }`}
                     />
                   </div>
+                  {fieldErrors.recipient_phone && (
+                    <p
+                      id="checkout-recipient-phone-error"
+                      role="alert"
+                      className="mt-1.5 text-xs font-medium text-rose-600"
+                    >
+                      {fieldErrors.recipient_phone}
+                    </p>
+                  )}
                 </div>
               </div>
 
@@ -496,14 +558,32 @@ export function CheckoutPage() {
                   Địa chỉ giao hàng chi tiết <span className="text-rose-500">*</span>
                 </label>
                 <textarea
+                  ref={shippingAddressRef}
                   id="checkout-shipping-address"
                   rows={2}
                   required
+                  aria-invalid={Boolean(fieldErrors.shipping_address)}
+                  aria-describedby={
+                    fieldErrors.shipping_address ? 'checkout-shipping-address-error' : undefined
+                  }
                   value={form.shipping_address}
                   onChange={(e) => handleChange('shipping_address', e.target.value)}
                   placeholder="Số nhà, tên đường, Phường/Xã, Quận/Huyện, Tỉnh/Thành phố..."
-                  className="w-full rounded-2xl border border-stone-200 bg-stone-50/40 px-4 py-3 text-sm text-stone-900 focus:border-stone-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-stone-900/10 transition-all"
+                  className={`w-full rounded-2xl border px-4 py-3 text-sm text-stone-900 focus:outline-none focus:ring-2 transition-all ${
+                    fieldErrors.shipping_address
+                      ? 'border-rose-400 bg-rose-50/40 focus:border-rose-500 focus:bg-white focus:ring-rose-500/15'
+                      : 'border-stone-200 bg-stone-50/40 focus:border-stone-900 focus:bg-white focus:ring-stone-900/10'
+                  }`}
                 />
+                {fieldErrors.shipping_address && (
+                  <p
+                    id="checkout-shipping-address-error"
+                    role="alert"
+                    className="mt-1.5 text-xs font-medium text-rose-600"
+                  >
+                    {fieldErrors.shipping_address}
+                  </p>
+                )}
               </div>
 
               <div>
@@ -642,7 +722,7 @@ export function CheckoutPage() {
           </div>
 
           {/* Right Column: Sticky Order Summary */}
-          <div className="lg:col-span-5 sticky top-24">
+          <div className="lg:col-span-5 sticky top-32">
             <div className="rounded-3xl border border-stone-200/90 bg-white p-6 sm:p-7 shadow-xl shadow-stone-950/[0.04] space-y-5">
               <div className="flex items-center justify-between border-b border-stone-100 pb-4">
                 <h2 className="font-serif text-xl font-bold text-stone-950">Đơn Hàng Của Bạn</h2>
@@ -768,7 +848,7 @@ export function CheckoutPage() {
                 <div className="flex items-baseline justify-between border-t border-stone-100 pt-3.5">
                   <span className="text-base font-bold text-stone-950">Tổng thanh toán</span>
                   <div className="text-right">
-                    <span className="block text-2xl font-extrabold text-lumiere-700">
+                    <span className="block text-2xl font-extrabold text-stone-950">
                       {formatCurrency(finalTotal)}
                     </span>
                     <span className="text-[11px] text-stone-400">Đã bao gồm VAT</span>
@@ -779,7 +859,7 @@ export function CheckoutPage() {
               <button
                 type="submit"
                 disabled={submitting || syncing || validatingVoucher || hasOutOfStockItems}
-                className="w-full inline-flex items-center justify-center gap-2.5 rounded-full bg-lumiere-700 px-6 py-4 text-sm sm:text-base font-bold text-white shadow-lg shadow-lumiere-800/25 hover:bg-lumiere-800 disabled:cursor-not-allowed disabled:opacity-65 transition-all active:scale-[0.99]"
+                className="w-full inline-flex items-center justify-center gap-2.5 rounded-full bg-stone-950 px-6 py-4 text-sm sm:text-base font-bold text-white shadow-lg shadow-stone-950/20 hover:bg-lumiere-800 disabled:cursor-not-allowed disabled:opacity-65 transition-all active:scale-[0.99]"
               >
                 {submitting ? (
                   <>

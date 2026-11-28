@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowUpDown,
-  BadgeCheck,
   ChevronLeft,
   ChevronRight,
   PackageSearch,
@@ -314,13 +313,13 @@ export function CatalogPage() {
 
   return (
     <div className="pb-20">
-      {/* Collection Editorial Banner & Breadcrumb */}
-      <section className="border-b border-champagne-200/80 bg-gradient-to-br from-champagne-50 via-white to-lumiere-50/60">
-        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-7 sm:py-9">
+      {/* Collection Editorial Header & Breadcrumb */}
+      <section className="border-b border-stone-200/80 bg-white">
+        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
           {/* Breadcrumb */}
           <nav
             aria-label="Breadcrumb"
-            className="flex flex-wrap items-center gap-1.5 text-xs font-medium text-stone-500 mb-3.5"
+            className="flex flex-wrap items-center gap-1.5 text-xs font-medium text-stone-500 mb-3"
           >
             <Link to="/" className="hover:text-lumiere-700 transition-colors">
               Trang chủ
@@ -341,12 +340,8 @@ export function CatalogPage() {
             )}
           </nav>
 
-          <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-5">
+          <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
             <div className="max-w-3xl">
-              <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.2em] text-lumiere-700 mb-1">
-                <BadgeCheck className="h-3.5 w-3.5" />
-                <span>Lumière Official Boutique</span>
-              </div>
               <h1 className="font-serif text-2xl sm:text-3xl lg:text-4xl font-bold tracking-tight text-stone-950">
                 {collectionHeading}
               </h1>
@@ -355,8 +350,8 @@ export function CatalogPage() {
               </p>
             </div>
 
-            {/* Quick Category & Brand Pills */}
-            <div className="space-y-2.5">
+            {/* Quick Category & Brand Pills (chỉ hiển thị trên Mobile/Tablet; Desktop đã có sidebar & header nav) */}
+            <div className="space-y-2.5 lg:hidden">
               {/* Category Pills */}
               {categories.length > 0 && (
                 <div className="flex flex-wrap items-center gap-1.5">
@@ -494,7 +489,7 @@ export function CatalogPage() {
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 pt-8">
         <div className="lg:grid lg:grid-cols-12 lg:gap-8 items-start">
           {/* Desktop Sticky Sidebar */}
-          <aside className="hidden lg:block lg:col-span-3 sticky top-24 rounded-3xl border border-stone-200/80 bg-white p-5 shadow-sm">
+          <aside className="hidden lg:block lg:col-span-3 sticky top-32 max-h-[calc(100vh-9rem)] overflow-y-auto rounded-3xl border border-stone-200/80 bg-white p-5 shadow-sm">
             <ProductFilterSidebar
               categories={categories}
               brands={brands}
@@ -570,7 +565,7 @@ export function CatalogPage() {
                   <button
                     type="button"
                     onClick={() => setMobileFilterOpen(true)}
-                    className="inline-flex lg:hidden items-center gap-2 rounded-xl border border-stone-200 bg-champagne-50/70 px-3.5 py-2 text-xs font-bold text-stone-900 hover:border-lumiere-300"
+                    className="inline-flex lg:hidden items-center gap-2 rounded-full border border-stone-200 bg-champagne-50/70 px-3.5 py-2 text-xs font-bold text-stone-900 hover:border-lumiere-300"
                   >
                     <SlidersHorizontal className="h-4 w-4 text-lumiere-700" />
                     <span>Bộ lọc</span>
@@ -764,7 +759,7 @@ export function CatalogPage() {
                         type="button"
                         disabled={pagination.page <= 1}
                         onClick={() => handlePageChange(pagination.page - 1)}
-                        className="inline-flex items-center gap-1 rounded-xl border border-stone-200 bg-white px-3 py-1.5 text-xs font-semibold text-stone-700 hover:border-stone-900 hover:text-stone-950 disabled:cursor-not-allowed disabled:opacity-40 transition-colors"
+                        className="inline-flex items-center gap-1 rounded-full border border-stone-200 bg-white px-3 py-1.5 text-xs font-semibold text-stone-700 hover:border-stone-900 hover:text-stone-950 disabled:cursor-not-allowed disabled:opacity-40 transition-colors"
                       >
                         <ChevronLeft className="h-3.5 w-3.5" />
                         <span>Trước</span>
@@ -798,7 +793,7 @@ export function CatalogPage() {
                               type="button"
                               aria-current={item === pagination.page ? 'page' : undefined}
                               onClick={() => handlePageChange(item)}
-                              className={`min-w-[2rem] rounded-xl px-2.5 py-1.5 text-xs font-bold tabular-nums transition-colors ${
+                              className={`min-w-[2rem] rounded-full px-2.5 py-1.5 text-xs font-bold tabular-nums transition-colors ${
                                 item === pagination.page
                                   ? 'bg-stone-950 text-white shadow-sm'
                                   : 'border border-stone-200 bg-white text-stone-700 hover:border-stone-900 hover:text-stone-950'
@@ -813,7 +808,7 @@ export function CatalogPage() {
                         type="button"
                         disabled={pagination.page >= pagination.total_pages}
                         onClick={() => handlePageChange(pagination.page + 1)}
-                        className="inline-flex items-center gap-1 rounded-xl border border-stone-200 bg-white px-3 py-1.5 text-xs font-semibold text-stone-700 hover:border-stone-900 hover:text-stone-950 disabled:cursor-not-allowed disabled:opacity-40 transition-colors"
+                        className="inline-flex items-center gap-1 rounded-full border border-stone-200 bg-white px-3 py-1.5 text-xs font-semibold text-stone-700 hover:border-stone-900 hover:text-stone-950 disabled:cursor-not-allowed disabled:opacity-40 transition-colors"
                       >
                         <span>Sau</span>
                         <ChevronRight className="h-3.5 w-3.5" />

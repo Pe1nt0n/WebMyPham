@@ -150,15 +150,10 @@ export function ProductReviewsSection({ productId, onSummaryChange }) {
       id="customer-reviews"
       className="mt-14 overflow-hidden rounded-3xl border border-stone-200/90 bg-white shadow-sm"
     >
-      <div className="border-b border-stone-200/80 bg-[#FAF8F5] px-6 py-5 sm:px-8 flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <span className="text-[11px] font-bold uppercase tracking-[0.18em] text-lumiere-700">
-            Verified Reviews
-          </span>
-          <h2 className="mt-1 font-serif text-xl sm:text-2xl font-bold text-stone-950">
-            Đánh giá từ khách hàng
-          </h2>
-        </div>
+      <div className="border-b border-stone-200/80 bg-white px-6 py-5 sm:px-8 flex flex-wrap items-center justify-between gap-3">
+        <h2 className="font-serif text-xl sm:text-2xl font-bold text-stone-950">
+          Đánh giá từ khách hàng
+        </h2>
         <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-700">
           <BadgeCheck className="h-3.5 w-3.5" />
           <span>100% Đánh giá từ khách đã nhận hàng</span>
@@ -274,7 +269,7 @@ export function ProductReviewsSection({ productId, onSummaryChange }) {
                           onMouseEnter={() => setHoverRating(star)}
                           onMouseLeave={() => setHoverRating(0)}
                           aria-label={`Chọn ${star} sao`}
-                          className="p-1 transition-transform hover:scale-110 focus:outline-none"
+                          className="p-1 rounded-lg transition-transform hover:scale-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-lumiere-500"
                         >
                           <Star
                             className={`h-7 w-7 transition-colors ${

@@ -31,6 +31,7 @@ import { useCustomerAuth } from '../../contexts/PortalAuthContext';
 import { useToast } from '../../contexts/ToastContext';
 import { useWishlist } from '../../contexts/WishlistContext';
 import { formatCurrency, isValidEmail } from '../../utils/format';
+import { useModalDialog } from '../../utils/useModalDialog';
 import { CartDrawer, OPEN_CART_DRAWER_EVENT } from './CartDrawer';
 import { OPEN_QUICK_VIEW_EVENT, ProductQuickViewModal } from './ProductQuickViewModal';
 
@@ -53,14 +54,54 @@ const TRENDING_KEYWORDS = [
 const QUICK_SKIN_CONCERNS = ['Da dầu mụn', 'Da nhạy cảm', 'Da khô', 'Da hỗn hợp'];
 
 const POLICY_DETAILS = {
-  return14:
-    'Chính sách Đổi trả 14 ngày: Hỗ trợ đổi/trả miễn phí trong vòng 14 ngày kể từ ngày nhận hàng đối với sản phẩm nguyên niêm phong hoặc kích ứng có xác nhận da liễu.',
-  authentic:
-    'Kiểm định Chính ngạch: 100% sản phẩm phân phối tại Lumière Beauté có hóa đơn VAT, chứng từ nhập khẩu và tem phụ Tiếng Việt theo quy định Bộ Y Tế.',
-  shipping2h:
-    'Giao nhanh 2H & Freeship: Miễn phí vận chuyển tiêu chuẩn toàn quốc cho đơn hàng từ 499.000 ₫ (phí đồng giá 30.000 ₫ cho đơn dưới 499.000 ₫); hỗ trợ giao hỏa tốc 2 giờ nội thành TP. Hồ Chí Minh.',
-  privacy:
-    'Bảo mật Thông tin: Dữ liệu cá nhân và lịch sử mua sắm của thành viên Lumière Beauty Club được mã hóa và bảo vệ nghiêm ngặt.',
+  return14: {
+    badge: 'Bảo vệ quyền lợi khách hàng',
+    title: 'Chính sách Đổi trả miễn phí 14 ngày',
+    summary:
+      'Lumière Beauté hỗ trợ đổi hoặc trả hàng miễn phí trong vòng 14 ngày kể từ ngày quý khách nhận hàng, giúp bạn an tâm trải nghiệm dược mỹ phẩm chính ngạch.',
+    highlights: [
+      'Áp dụng cho sản phẩm còn nguyên niêm phong, tem phụ Tiếng Việt và chưa qua sử dụng.',
+      'Hỗ trợ đổi trả trường hợp kích ứng da khi có xác nhận từ bác sĩ hoặc dược sĩ da liễu của Lumière Beauté.',
+      'Hoàn tiền nhanh trong 1–3 ngày làm việc qua chuyển khoản hoặc tài khoản thanh toán ban đầu.',
+    ],
+    icon: CheckCircle2,
+  },
+  authentic: {
+    badge: 'Cam kết chất lượng',
+    title: 'Kiểm định Chính ngạch 100% & Tem phụ',
+    summary:
+      'Toàn bộ mỹ phẩm phân phối tại Lumière Beauté đều được nhập khẩu chính ngạch từ nhà phân phối ủy quyền, bảo quản trong kho lạnh tiêu chuẩn 20–24°C suốt 24/7.',
+    highlights: [
+      'Đầy đủ hóa đơn VAT, chứng từ nhập khẩu và số công bố mỹ phẩm theo quy định Bộ Y Tế.',
+      'Mỗi sản phẩm đều có tem phụ Tiếng Việt ghi rõ thành phần, xuất xứ và hạn sử dụng.',
+      'Cam kết đền bù 200% giá trị đơn hàng nếu phát hiện sản phẩm không đạt chuẩn chính hãng.',
+    ],
+    icon: ShieldCheck,
+  },
+  shipping2h: {
+    badge: 'Vận chuyển tiêu chuẩn Boutique',
+    title: 'Chính sách Freeship & Giao hỏa tốc 2H',
+    summary:
+      'Mọi đơn hàng đều được đóng gói chống sốc tiêu chuẩn Boutique kèm mẫu thử chính hãng phù hợp với tình trạng da.',
+    highlights: [
+      'Miễn phí vận chuyển tiêu chuẩn toàn quốc cho đơn hàng từ 499.000 ₫.',
+      'Phí vận chuyển tiêu chuẩn đồng giá 30.000 ₫ đối với đơn hàng dưới 499.000 ₫.',
+      'Hỗ trợ giao hỏa tốc trong 2 giờ tại khu vực nội thành TP. Hồ Chí Minh (khung giờ 08:30 – 20:00).',
+    ],
+    icon: Truck,
+  },
+  privacy: {
+    badge: 'An toàn dữ liệu',
+    title: 'Bảo mật Thông tin & Quyền riêng tư',
+    summary:
+      'Dữ liệu cá nhân, sổ địa chỉ và lịch sử mua sắm của thành viên Lumière Beauty Club được mã hóa và bảo vệ nghiêm ngặt.',
+    highlights: [
+      'Thông tin cá nhân chỉ phục vụ cho việc xử lý đơn hàng, giao nhận và tư vấn chăm sóc da theo yêu cầu.',
+      'Không chia sẻ, mua bán hoặc trao đổi dữ liệu khách hàng với bất kỳ bên thứ ba nào ngoài đối tác vận chuyển.',
+      'Quý khách có thể cập nhật hoặc yêu cầu xóa thông tin tài khoản bất cứ lúc nào trong trang Hồ sơ.',
+    ],
+    icon: Sparkles,
+  },
 };
 
 function getInitials(fullName = '') {
@@ -86,15 +127,27 @@ export function StorefrontLayout({ children }) {
   const [searchFocused, setSearchFocused] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const [cartDrawerOpen, setCartDrawerOpen] = useState(false);
   const [quickViewProduct, setQuickViewProduct] = useState(null);
+  const [activePolicy, setActivePolicy] = useState(null);
   const [newsletterEmail, setNewsletterEmail] = useState('');
   const [newsletterSubscribed, setNewsletterSubscribed] = useState(false);
 
   const userMenuRef = useRef(null);
   const brandDropdownRef = useRef(null);
   const searchBoxRef = useRef(null);
+  const mobileSearchInputRef = useRef(null);
   const pathnameRef = useRef(location.pathname);
+
+  const closePolicyModal = useCallback(() => setActivePolicy(null), []);
+  useModalDialog({ isOpen: Boolean(activePolicy), onClose: closePolicyModal });
+
+  useEffect(() => {
+    if (mobileSearchOpen) {
+      mobileSearchInputRef.current?.focus();
+    }
+  }, [mobileSearchOpen]);
 
   useEffect(() => {
     pathnameRef.current = location.pathname;
@@ -137,9 +190,11 @@ export function StorefrontLayout({ children }) {
     setUserMenuOpen(false);
     setBrandDropdownOpen(false);
     setMobileMenuOpen(false);
+    setMobileSearchOpen(false);
     setSearchFocused(false);
     setCartDrawerOpen(false);
     setQuickViewProduct(null);
+    setActivePolicy(null);
   }, [location.pathname, location.search]);
 
   // Đóng dropdown tài khoản & gợi ý tìm kiếm & dropdown thương hiệu khi click ra ngoài hoặc bấm Escape
@@ -160,6 +215,7 @@ export function StorefrontLayout({ children }) {
         setUserMenuOpen(false);
         setSearchFocused(false);
         setBrandDropdownOpen(false);
+        setMobileSearchOpen(false);
       }
     };
     document.addEventListener('mousedown', handleClickOutside);
@@ -207,6 +263,7 @@ export function StorefrontLayout({ children }) {
     setQuickSearch(trimmed);
     setSearchFocused(false);
     setMobileMenuOpen(false);
+    setMobileSearchOpen(false);
 
     if (!trimmed) {
       navigate('/products');
@@ -244,10 +301,10 @@ export function StorefrontLayout({ children }) {
     });
   };
 
-  const showPolicyInfo = (policyKey, title) => {
-    const msg = POLICY_DETAILS[policyKey];
-    if (msg) {
-      toast.info(msg, { title, duration: 5000 });
+  const showPolicyInfo = (policyKey) => {
+    const policy = POLICY_DETAILS[policyKey];
+    if (policy) {
+      setActivePolicy(policy);
     }
   };
 
@@ -304,12 +361,16 @@ export function StorefrontLayout({ children }) {
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
           <div className="flex min-h-[4.5rem] py-3 items-center justify-between gap-3 lg:gap-8">
             {/* Logo Editorial Sang Trọng */}
-            <Link to="/" className="group flex flex-col items-start shrink-0 focus:outline-none">
+            <Link
+              to="/"
+              aria-label="Lumière Beauté - Trang chủ"
+              className="group flex flex-col items-start shrink-0 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-lumiere-400 focus-visible:ring-offset-2"
+            >
               <span className="font-serif text-2xl sm:text-[26px] font-bold tracking-[0.26em] text-stone-950 leading-none transition-colors group-hover:text-lumiere-800">
                 LUMIÈRE
               </span>
               <span className="mt-1 text-[9.5px] font-medium uppercase tracking-[0.34em] text-stone-500">
-                PARIS • SAIGON
+                BEAUTÉ
               </span>
             </Link>
 
@@ -386,8 +447,26 @@ export function StorefrontLayout({ children }) {
               )}
             </div>
 
-            {/* Khu vực phải: Tài khoản thành viên + Nút Giỏ hàng mở CartDrawer + Mobile Menu */}
+            {/* Khu vực phải: Tìm kiếm nhanh mobile + Tài khoản + Giỏ hàng + Mobile Menu */}
             <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+              {/* Nút mở tìm kiếm trực tiếp trên Mobile (< sm) */}
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  setMobileSearchOpen((prev) => !prev);
+                }}
+                aria-label={mobileSearchOpen ? 'Đóng thanh tìm kiếm' : 'Tìm kiếm nhanh'}
+                aria-expanded={mobileSearchOpen}
+                className={`inline-flex sm:hidden items-center justify-center rounded-full border p-2 transition-all ${
+                  mobileSearchOpen
+                    ? 'border-stone-950 bg-stone-950 text-white'
+                    : 'border-stone-200/90 bg-[#FAF8F5] text-stone-800 hover:border-stone-400 hover:bg-white'
+                }`}
+              >
+                {mobileSearchOpen ? <X className="h-4 w-4" /> : <Search className="h-4 w-4" />}
+              </button>
+
               {/* Tài khoản thành viên */}
               {isAuthenticated && user ? (
                 <div className="relative hidden sm:block" ref={userMenuRef}>
@@ -532,7 +611,10 @@ export function StorefrontLayout({ children }) {
               {/* Nút Menu trên Mobile */}
               <button
                 type="button"
-                onClick={() => setMobileMenuOpen((prev) => !prev)}
+                onClick={() => {
+                  setMobileSearchOpen(false);
+                  setMobileMenuOpen((prev) => !prev);
+                }}
                 aria-label="Mở menu điều hướng"
                 className="inline-flex lg:hidden items-center justify-center rounded-full border border-stone-200 bg-white p-2 text-stone-800 hover:bg-stone-100"
               >
@@ -541,6 +623,52 @@ export function StorefrontLayout({ children }) {
             </div>
           </div>
         </div>
+
+        {/* Thanh tìm kiếm nhanh trên Mobile (< sm) */}
+        {mobileSearchOpen && (
+          <div className="sm:hidden border-t border-stone-200/80 bg-white px-4 py-3 animate-fade-in">
+            <form onSubmit={handleQuickSearchSubmit} className="relative flex items-center">
+              <Search className="pointer-events-none absolute left-3.5 h-4 w-4 text-stone-400" />
+              <input
+                ref={mobileSearchInputRef}
+                type="text"
+                value={quickSearch}
+                onChange={(e) => setQuickSearch(e.target.value)}
+                placeholder="Tìm kem chống nắng, serum, son 3CE..."
+                aria-label="Tìm kiếm mỹ phẩm nhanh"
+                className="w-full rounded-full border border-stone-200/90 bg-[#FAF8F5] pl-10 pr-24 py-2 text-sm text-stone-900 placeholder:text-stone-400 focus:border-stone-900 focus:bg-white focus:outline-none"
+              />
+              {quickSearch && (
+                <button
+                  type="button"
+                  onClick={() => setQuickSearch('')}
+                  aria-label="Xóa từ khóa tìm kiếm"
+                  className="absolute right-[4.25rem] p-1 text-stone-400 hover:text-stone-700"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+              <button
+                type="submit"
+                className="absolute right-1.5 rounded-full bg-stone-950 px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-lumiere-800"
+              >
+                Tìm
+              </button>
+            </form>
+            <div className="mt-2.5 flex items-center gap-1.5 overflow-x-auto pb-0.5">
+              {TRENDING_KEYWORDS.slice(0, 4).map((kw) => (
+                <button
+                  key={kw}
+                  type="button"
+                  onClick={() => executeKeywordSearch(kw)}
+                  className="shrink-0 rounded-full border border-stone-200/80 bg-[#FAF8F5] px-2.5 py-1 text-[11px] font-medium text-stone-700 transition-colors hover:border-stone-900 hover:bg-stone-950 hover:text-white"
+                >
+                  {kw}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* Tầng 2: Category Navigation Bar trên Desktop (Không để overflow-x-auto để tránh lỗi cắt xén dropdown) */}
         <div className="hidden lg:block border-t border-stone-100 bg-white/95 relative z-30">
@@ -912,81 +1040,22 @@ export function StorefrontLayout({ children }) {
       {/* 3. Nội dung chính của trang */}
       <main className="flex-1">{children || <Outlet />}</main>
 
-      {/* 4. Dải Cam Kết Dịch Vụ Cao Cấp */}
-      <section className="border-t border-stone-200/80 bg-white no-print">
-        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-8">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
-            <div className="flex items-start gap-3.5">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#FAF8F5] text-stone-900 border border-stone-200/80">
-                <ShieldCheck className="h-5 w-5 stroke-[1.75]" />
-              </div>
-              <div>
-                <h4 className="text-xs font-bold uppercase tracking-wider text-stone-950">
-                  100% Chính Ngạch
-                </h4>
-                <p className="mt-1 text-xs leading-relaxed text-stone-500">
-                  Đầy đủ tem phụ Tiếng Việt, hóa đơn VAT và chứng nhận phân phối từ thương hiệu.
-                </p>
-              </div>
-            </div>
-
-            <div className="flex items-start gap-3.5">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#FAF8F5] text-stone-900 border border-stone-200/80">
-                <Truck className="h-5 w-5 stroke-[1.75]" />
-              </div>
-              <div>
-                <h4 className="text-xs font-bold uppercase tracking-wider text-stone-950">
-                  Miễn Phí Vận Chuyển
-                </h4>
-                <p className="mt-1 text-xs leading-relaxed text-stone-500">
-                  Miễn phí vận chuyển tiêu chuẩn toàn quốc và hỗ trợ giao nhanh 2H nội thành TP.HCM.
-                </p>
-              </div>
-            </div>
-
-            <div className="flex items-start gap-3.5">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#FAF8F5] text-stone-900 border border-stone-200/80">
-                <Gift className="h-5 w-5 stroke-[1.75]" />
-              </div>
-              <div>
-                <h4 className="text-xs font-bold uppercase tracking-wider text-stone-950">
-                  Sample Chính Hãng
-                </h4>
-                <p className="mt-1 text-xs leading-relaxed text-stone-500">
-                  Tặng kèm bộ mẫu thử dược mỹ phẩm phù hợp tình trạng da cho mọi đơn đặt hàng.
-                </p>
-              </div>
-            </div>
-
-            <div className="flex items-start gap-3.5">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#FAF8F5] text-stone-900 border border-stone-200/80">
-                <CheckCircle2 className="h-5 w-5 stroke-[1.75]" />
-              </div>
-              <div>
-                <h4 className="text-xs font-bold uppercase tracking-wider text-stone-950">
-                  Đổi Trả 14 Ngày
-                </h4>
-                <p className="mt-1 text-xs leading-relaxed text-stone-500">
-                  Bảo vệ quyền lợi khách hàng với chính sách đổi trả linh hoạt trong 14 ngày.
-                </p>
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* 5. Footer 4 Cột Chuẩn Thương Hiệu Mỹ Phẩm Lớn */}
+      {/* 4. Footer 4 Cột Chuẩn Thương Hiệu Mỹ Phẩm Lớn */}
       <footer className="bg-stone-950 text-stone-300 border-t border-stone-900 no-print">
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-14 lg:py-16">
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-12 gap-10 lg:gap-8">
             {/* Cột 1: Về Lumière Beauté */}
             <div className="lg:col-span-3 space-y-4">
-              <Link to="/" className="inline-block">
+              <Link
+                to="/"
+                aria-label="Lumière Beauté - Trang chủ"
+                className="inline-block rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-champagne-400 focus-visible:ring-offset-2 focus-visible:ring-offset-stone-950"
+              >
                 <span className="block font-serif text-2xl font-bold tracking-[0.26em] text-white">
                   LUMIÈRE
                 </span>
                 <span className="mt-1 block text-[9.5px] font-medium uppercase tracking-[0.34em] text-champagne-300">
-                  BEAUTÉ & SKINCARE
+                  BEAUTÉ
                 </span>
               </Link>
 
@@ -1178,6 +1247,80 @@ export function StorefrontLayout({ children }) {
         onClose={closeQuickView}
         onAddedToCart={handleQuickViewAdded}
       />
+
+      {/* Hộp thoại Chi tiết Chính sách Dịch vụ */}
+      {activePolicy && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/55 p-4 backdrop-blur-xs animate-fade-in no-print"
+          onClick={closePolicyModal}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="policy-modal-title"
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-lg overflow-hidden rounded-3xl border border-stone-200/80 bg-white shadow-2xl"
+          >
+            <div className="flex items-start justify-between gap-4 border-b border-stone-200/80 bg-[#FAF8F5] px-6 py-5">
+              <div className="flex items-start gap-3.5 min-w-0">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border border-stone-200/80 bg-white text-lumiere-700">
+                  {activePolicy.icon ? <activePolicy.icon className="h-5 w-5" /> : null}
+                </div>
+                <div className="min-w-0">
+                  <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-lumiere-700">
+                    {activePolicy.badge}
+                  </p>
+                  <h2
+                    id="policy-modal-title"
+                    className="mt-0.5 font-serif text-xl font-bold text-stone-950 leading-snug"
+                  >
+                    {activePolicy.title}
+                  </h2>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={closePolicyModal}
+                aria-label="Đóng hộp thoại chính sách"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-stone-200/80 bg-white text-stone-500 transition-colors hover:border-stone-400 hover:text-stone-950"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="px-6 py-5 space-y-4">
+              <p className="text-sm leading-relaxed text-stone-700">{activePolicy.summary}</p>
+              <ul className="space-y-2.5">
+                {activePolicy.highlights.map((item) => (
+                  <li key={item} className="flex items-start gap-2.5 text-xs sm:text-sm text-stone-600">
+                    <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-lumiere-700" />
+                    <span className="leading-relaxed">{item}</span>
+                  </li>
+                ))}
+              </ul>
+              <div className="rounded-2xl border border-stone-200/80 bg-[#FAF8F5] px-4 py-3 text-xs text-stone-600 flex flex-wrap items-center justify-between gap-2">
+                <span>Cần hỗ trợ trực tiếp từ Lumière Beauté?</span>
+                <a
+                  href="tel:19006886"
+                  className="font-semibold text-lumiere-700 hover:text-lumiere-900 hover:underline"
+                >
+                  Hotline 1900 6886
+                </a>
+              </div>
+            </div>
+
+            <div className="flex justify-end border-t border-stone-200/80 bg-white px-6 py-4">
+              <button
+                type="button"
+                onClick={closePolicyModal}
+                className="rounded-full bg-stone-950 px-6 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-lumiere-800"
+              >
+                Đã hiểu
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

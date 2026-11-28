@@ -11,6 +11,8 @@ import {
   Globe2,
   Leaf,
   Palette,
+  Pause,
+  Play,
   RefreshCw,
   RotateCcw,
   ShieldCheck,
@@ -66,6 +68,26 @@ function resolveCategoryVisual(name = '') {
   return CATEGORY_VISUALS.skincare;
 }
 
+function getBrandWordmarkClass(name = '', index = 0) {
+  const lower = String(name).toLowerCase();
+  if (lower.includes('dior') || lower.includes('lancôme') || lower.includes('la roche')) {
+    return 'font-serif text-lg sm:text-xl font-semibold uppercase tracking-[0.16em]';
+  }
+  if (lower.includes('3ce') || lower.includes('ordinary') || lower.includes('paula')) {
+    return 'font-sans text-lg sm:text-xl font-extrabold tracking-[-0.03em]';
+  }
+  if (lower.includes('cocoon') || lower.includes('laneige') || lower.includes('innisfree')) {
+    return 'font-serif italic text-xl sm:text-[22px] font-semibold tracking-normal';
+  }
+  const presets = [
+    'font-serif text-lg sm:text-xl font-semibold uppercase tracking-[0.14em]',
+    'font-sans text-lg sm:text-xl font-extrabold tracking-[-0.02em]',
+    'font-serif italic text-xl sm:text-[22px] font-semibold tracking-normal',
+    'font-serif text-lg sm:text-xl font-bold tracking-[0.04em]',
+  ];
+  return presets[index % presets.length];
+}
+
 const TRUST_COMMITMENTS = [
   {
     icon: ShieldCheck,
@@ -107,7 +129,8 @@ export function HomePage() {
 
   // Hero Campaign Slider state
   const [activeSlide, setActiveSlide] = useState(0);
-  const [sliderPaused, setSliderPaused] = useState(false);
+  const [hoverPaused, setHoverPaused] = useState(false);
+  const [userPaused, setUserPaused] = useState(false);
 
   // Interactive Merchandising Shelf tab
   const [activeTab, setActiveTab] = useState('all');
@@ -121,7 +144,7 @@ export function HomePage() {
       publicApi.get('/categories', { signal: controller.signal }),
       publicApi.get('/brands', { signal: controller.signal }),
       publicApi.get('/products', {
-        params: { sort: 'newest' },
+        params: { sort: 'newest', limit: 48 },
         signal: controller.signal,
       }),
     ])
@@ -173,89 +196,83 @@ export function HomePage() {
     };
   }, [categories]);
 
-  // 3 Slide Chiến dịch Flagship (Sephora / Olive Young / Lancôme Editorial)
+  // Tra cứu link thương hiệu động theo tên từ API (fallback sang tìm kiếm nếu chưa có trong danh sách)
+  const resolveBrandLink = useCallback(
+    (brandName) => {
+      const normalized = String(brandName || '').trim().toLowerCase();
+      const matched = brands.find(
+        (b) => String(b.name || '').trim().toLowerCase() === normalized
+      );
+      if (matched) {
+        return `/products?brand_id=${matched.id}`;
+      }
+      return `/products?search=${encodeURIComponent(brandName)}`;
+    },
+    [brands]
+  );
+
+  // 3 Slide Chiến dịch Flagship Editorial
   const heroSlides = useMemo(
     () => [
       {
         id: 'derma-skincare',
-        eyebrow: 'DERMATOLOGICAL SKINCARE • PARIS & NEW YORK',
-        title: 'Làn Da Căng Bóng Chuẩn Dược Mỹ Phẩm Pháp',
+        eyebrow: 'DƯỢC MỸ PHẨM PHÁP • BỘ SƯU TẬP CHĂM SÓC DA',
+        title: 'Làn Da Căng Bóng Chuẩn Dược Mỹ Phẩm',
         description:
-          "Đánh thức sức sống làn da từ cấp độ tế bào với hệ hoạt chất tinh khiết từ La Roche-Posay, Paula's Choice và The Ordinary — phục hồi màng ẩm tự nhiên và bảo vệ da tối ưu mỗi ngày.",
-        brands: [
-          { id: 1, name: 'La Roche-Posay' },
-          { id: 6, name: "Paula's Choice" },
-          { id: 9, name: 'The Ordinary' },
-        ],
+          "Hệ hoạt chất tinh khiết từ La Roche-Posay, Paula's Choice và The Ordinary giúp phục hồi màng ẩm và bảo vệ da tối ưu mỗi ngày.",
+        brandNames: ['La Roche-Posay', "Paula's Choice", 'The Ordinary'],
         ctaLabel: 'Khám phá Chăm sóc da',
         ctaTo: categoryLinks.skincare,
         secondaryLabel: 'Dành cho da nhạy cảm',
         secondaryTo: `/products?skin_type=${encodeURIComponent('Da nhạy cảm')}`,
         image:
-          'https://images.unsplash.com/photo-1620916566398-39f1143ab7be?auto=format&fit=crop&w=1400&q=85',
-        spotlightTag: 'Bestseller Khoa Học Làn Da',
-        spotlightTitle: 'Anthelios UVMune 400 & BHA 2% Liquid',
-        spotlightDesc: 'Giải pháp kiềm dầu 12h & thu nhỏ lỗ chân lông chuyên sâu',
-        bgClass: 'from-stone-950 via-lumiere-950 to-stone-900',
-        accentPill: 'bg-champagne-300/15 text-champagne-200 border-champagne-300/30',
+          'https://images.unsplash.com/photo-1620916566398-39f1143ab7be?auto=format&fit=crop&w=1600&q=85',
+        spotlightTag: 'Anthelios UVMune 400 & BHA 2% Liquid',
       },
       {
         id: 'kbeauty-makeup',
-        eyebrow: 'SEOUL MAKEUP ATELIER • K-BEAUTY COLLECTION',
+        eyebrow: 'TRANG ĐIỂM HÀN QUỐC • BỘ SƯU TẬP MÙA MỚI',
         title: 'Sắc Môi Nhung Lì & Lớp Nền Trong Veo',
         description:
-          'Tôn vinh đường nét thanh tú tự nhiên cùng bảng màu son kem mịn mượt 3CE, phấn nước kiềm dầu 24 giờ Laneige Neo Cushion và tinh chất trà xanh đảo Jeju Innisfree.',
-        brands: [
-          { id: 4, name: '3CE' },
-          { id: 8, name: 'Laneige' },
-          { id: 3, name: 'Innisfree' },
-        ],
+          'Tôn vinh nét thanh tú tự nhiên cùng bảng màu son kem mịn mượt 3CE, phấn nước kiềm dầu Laneige và dưỡng chất trà xanh Innisfree.',
+        brandNames: ['3CE', 'Laneige', 'Innisfree'],
         ctaLabel: 'Mua sắm Trang điểm',
         ctaTo: categoryLinks.makeup,
-        secondaryLabel: 'Khám phá K-Beauty',
+        secondaryLabel: 'Xem hàng mới về',
         secondaryTo: '/products?sort=newest',
         image:
-          'https://images.unsplash.com/photo-1596462502278-27bfdc403348?auto=format&fit=crop&w=1400&q=85',
-        spotlightTag: 'Xu Hướng Trang Điểm 2026',
-        spotlightTitle: '3CE Velvet Lip Tint & Neo Cushion Matte',
-        spotlightDesc: 'Lớp nền mỏng nhẹ tựa sương mai, bền màu không xuống tông',
-        bgClass: 'from-lumiere-950 via-stone-950 to-lumiere-900',
-        accentPill: 'bg-rose-300/15 text-rose-200 border-rose-300/30',
+          'https://images.unsplash.com/photo-1596462502278-27bfdc403348?auto=format&fit=crop&w=1600&q=85',
+        spotlightTag: '3CE Velvet Lip Tint & Neo Cushion Matte',
       },
       {
         id: 'haute-parfumerie',
-        eyebrow: 'HAUTE PARFUMERIE & BOTANICAL RITUAL',
+        eyebrow: 'NGHỆ THUẬT HƯƠNG THƠM & THẢO MỘC THUẦN CHAY',
         title: 'Dấu Ấn Hương Thơm Thanh Khiết',
         description:
-          'Đắm chìm trong nghệ thuật chế tác hương hoa Pháp quyến rũ từ nhà mốt Dior kết hợp liệu trình chăm sóc cơ thể và mái tóc thuần chay lành tính từ Cocoon Việt Nam.',
-        brands: [
-          { id: 10, name: 'Dior' },
-          { id: 7, name: 'Cocoon' },
-        ],
+          'Nghệ thuật chế tác hương hoa Pháp tinh tế từ nhà mốt Dior kết hợp liệu trình chăm sóc cơ thể thuần chay lành tính từ Cocoon.',
+        brandNames: ['Dior', 'Cocoon'],
         ctaLabel: 'Khám phá Nước hoa',
         ctaTo: categoryLinks.fragrance,
         secondaryLabel: 'Chăm sóc cơ thể & tóc',
         secondaryTo: categoryLinks.body,
         image:
-          'https://images.unsplash.com/photo-1541643600914-78b084683601?auto=format&fit=crop&w=1400&q=85',
-        spotlightTag: 'Tuyệt Tác Hương Hoa Pháp',
-        spotlightTitle: "Miss Dior Blooming Bouquet & J'adore EDP",
-        spotlightDesc: 'Nốt hương hoa mẫu đơn, hồng Damask & xạ hương trắng tinh khôi',
-        bgClass: 'from-stone-950 via-stone-900 to-champagne-900',
-        accentPill: 'bg-amber-200/15 text-champagne-200 border-champagne-300/30',
+          'https://images.unsplash.com/photo-1541643600914-78b084683601?auto=format&fit=crop&w=1600&q=85',
+        spotlightTag: "Miss Dior Blooming Bouquet & J'adore EDP",
       },
     ],
     [categoryLinks]
   );
 
+  const isSliderPaused = userPaused || hoverPaused;
+
   // Tự động chuyển slide mỗi 5.5 giây
   useEffect(() => {
-    if (sliderPaused || heroSlides.length <= 1) return undefined;
+    if (isSliderPaused || heroSlides.length <= 1) return undefined;
     const timer = window.setInterval(() => {
       setActiveSlide((prev) => (prev + 1) % heroSlides.length);
     }, 5500);
     return () => window.clearInterval(timer);
-  }, [sliderPaused, heroSlides.length]);
+  }, [isSliderPaused, heroSlides.length]);
 
   const handlePrevSlide = useCallback(() => {
     setActiveSlide((prev) => (prev - 1 + heroSlides.length) % heroSlides.length);
@@ -306,7 +323,7 @@ export function HomePage() {
     () => [
       {
         step: '01',
-        phase: 'BƯỚC 1 • CLEANSE',
+        phase: 'BƯỚC 01 • LÀM SẠCH',
         title: 'Làm Sạch Sâu Dịu Nhẹ',
         desc: 'Cuốn trôi lớp kem chống nắng, trang điểm và bụi mịn PM2.5 mà vẫn giữ trọn độ pH cân bằng cho da.',
         highlight: 'Nước tẩy trang Micellar & Tẩy tế bào chết',
@@ -314,7 +331,7 @@ export function HomePage() {
       },
       {
         step: '02',
-        phase: 'BƯỚC 2 • TREAT',
+        phase: 'BƯỚC 02 • ĐẶC TRỊ',
         title: 'Cân Bằng & Đặc Trị',
         desc: 'Bổ sung hoạt chất BHA 2%, Niacinamide hoặc Hyaluronic Acid giải quyết chuyên sâu mụn ẩn, lỗ chân lông và thâm sạm.',
         highlight: 'Serum & Dung dịch đặc trị chuyên biệt',
@@ -322,7 +339,7 @@ export function HomePage() {
       },
       {
         step: '03',
-        phase: 'BƯỚC 3 • MOISTURIZE',
+        phase: 'BƯỚC 03 • DƯỠNG ẨM',
         title: 'Dưỡng Ẩm Phục Hồi',
         desc: 'Củng cố hàng rào lipid tự nhiên, khóa ẩm đa tầng suốt đêm cho bề mặt da căng mịn và đàn hồi rạng rỡ.',
         highlight: 'Dưỡng ẩm sâu & Mặt nạ ngủ phục hồi',
@@ -330,7 +347,7 @@ export function HomePage() {
       },
       {
         step: '04',
-        phase: 'BƯỚC 4 • PROTECT',
+        phase: 'BƯỚC 04 • BẢO VỆ',
         title: 'Bảo Vệ Phổ Rộng SPF50+',
         desc: 'Che chắn làn da toàn diện trước tia UVA/UVB bước sóng dài — chìa khóa vàng ngăn ngừa lão hóa sớm.',
         highlight: 'Sữa & Gel chống nắng kiềm dầu thoáng nhẹ',
@@ -347,180 +364,158 @@ export function HomePage() {
       {/* 1. INTERACTIVE HERO CAMPAIGN SLIDER */}
       <section
         aria-label="Chiến dịch nổi bật Lumière Beauté"
-        onMouseEnter={() => setSliderPaused(true)}
-        onMouseLeave={() => setSliderPaused(false)}
-        className={`relative overflow-hidden bg-gradient-to-br ${currentSlide.bgClass} text-white transition-colors duration-700`}
+        onMouseEnter={() => setHoverPaused(true)}
+        onMouseLeave={() => setHoverPaused(false)}
+        className="relative overflow-hidden bg-[#FAF8F5]"
       >
-        {/* Ambient Editorial Lighting */}
-        <div className="pointer-events-none absolute -top-32 left-1/4 h-96 w-96 rounded-full bg-lumiere-500/20 blur-3xl" />
-        <div className="pointer-events-none absolute -bottom-32 right-10 h-96 w-96 rounded-full bg-champagne-400/15 blur-3xl" />
+        {/* Full-bleed Editorial Photography Stage */}
+        <div className="relative min-h-[520px] sm:min-h-[560px] lg:min-h-[600px] flex flex-col justify-between bg-stone-900">
+          <img
+            key={currentSlide.image}
+            src={currentSlide.image}
+            alt={currentSlide.title}
+            className="absolute inset-0 h-full w-full object-cover object-center animate-fade-in"
+            onError={(e) => {
+              e.currentTarget.style.display = 'none';
+            }}
+          />
+          {/* Refined Left-to-Right Editorial Scrim for Crisp Legibility */}
+          <div className="absolute inset-0 bg-gradient-to-r from-stone-950/88 via-stone-950/60 to-stone-950/15" />
+          <div className="absolute inset-0 bg-gradient-to-t from-stone-950/55 via-transparent to-stone-950/20" />
 
-        <div className="relative mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-12 sm:py-16 lg:py-20">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
-            {/* Left Campaign Copy */}
-            <div key={currentSlide.id} className="lg:col-span-7 space-y-6 animate-fade-in">
-              <div
-                className={`inline-flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-[11px] font-bold uppercase tracking-[0.2em] backdrop-blur-sm ${currentSlide.accentPill}`}
-              >
-                <Sparkles className="h-3.5 w-3.5 shrink-0" />
-                <span>{currentSlide.eyebrow}</span>
-              </div>
+          <div className="relative z-10 mx-auto w-full max-w-7xl px-4 sm:px-6 lg:px-8 pt-14 pb-8 sm:pt-20 sm:pb-10 flex-1 flex flex-col justify-between">
+            <div className="max-w-2xl">
+              <div key={currentSlide.id} className="space-y-5 animate-fade-in">
+                <p className="inline-flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.22em] text-champagne-200">
+                  <span className="h-px w-6 bg-champagne-300/80" />
+                  <span>{currentSlide.eyebrow}</span>
+                </p>
 
-              <h1 className="font-serif text-3xl sm:text-5xl lg:text-[3.35rem] font-bold leading-[1.12] tracking-tight text-white">
-                {currentSlide.title}
-              </h1>
+                <h1 className="font-serif text-3xl sm:text-5xl lg:text-[3.5rem] font-bold leading-[1.1] tracking-tight text-white">
+                  {currentSlide.title}
+                </h1>
 
-              <p className="max-w-xl text-sm sm:text-base lg:text-lg leading-relaxed text-stone-300">
-                {currentSlide.description}
-              </p>
+                <p className="max-w-xl text-sm sm:text-base lg:text-[17px] leading-relaxed text-stone-200/95">
+                  {currentSlide.description}
+                </p>
 
-              {/* Featured Houses / Brands in Slide */}
-              <div className="flex flex-wrap items-center gap-2 pt-1">
-                <span className="text-[11px] font-semibold uppercase tracking-widest text-stone-400 mr-1">
-                  Tâm điểm:
-                </span>
-                {currentSlide.brands.map((brandObj) => (
-                  <Link
-                    key={brandObj.id}
-                    to={`/products?brand_id=${brandObj.id}`}
-                    title={`Duyệt mỹ phẩm thương hiệu ${brandObj.name}`}
-                    className="inline-flex items-center gap-1 rounded-full border border-white/20 bg-white/10 backdrop-blur-sm px-3 py-1 text-xs font-semibold text-champagne-100 hover:border-white hover:bg-white hover:text-stone-950 transition-all shadow-sm"
-                  >
-                    <span>{brandObj.name}</span>
-                    <ArrowRight className="h-2.5 w-2.5 opacity-60" />
-                  </Link>
-                ))}
-              </div>
-
-              {/* Action Buttons */}
-              <div className="flex flex-wrap items-center gap-3.5 pt-2">
-                <Link
-                  to={currentSlide.ctaTo}
-                  className="inline-flex items-center gap-2.5 rounded-full bg-white px-7 py-3.5 text-sm font-bold text-stone-950 shadow-xl shadow-black/25 hover:bg-champagne-100 transition-all"
-                >
-                  <span>{currentSlide.ctaLabel}</span>
-                  <ArrowRight className="h-4 w-4" />
-                </Link>
-
-                <Link
-                  to={currentSlide.secondaryTo}
-                  className="inline-flex items-center gap-2 rounded-full border border-white/25 bg-white/5 px-6 py-3.5 text-sm font-semibold text-white backdrop-blur-sm hover:bg-white/15 transition-all"
-                >
-                  <span>{currentSlide.secondaryLabel}</span>
-                </Link>
-              </div>
-            </div>
-
-            {/* Right Editorial Visual Frame */}
-            <div className="lg:col-span-5">
-              <div className="relative mx-auto max-w-md lg:max-w-none">
-                <div className="relative overflow-hidden rounded-3xl border border-white/15 bg-stone-900/70 p-3 shadow-2xl shadow-black/40 backdrop-blur-md">
-                  <div className="relative aspect-[4/4.4] overflow-hidden rounded-2xl bg-gradient-to-br from-lumiere-900 via-stone-900 to-champagne-900">
-                    <img
-                      key={currentSlide.image}
-                      src={currentSlide.image}
-                      alt={currentSlide.title}
-                      className="h-full w-full object-cover transition-transform duration-1000 scale-100 hover:scale-105 animate-fade-in"
-                      onError={(e) => {
-                        e.currentTarget.style.display = 'none';
-                      }}
-                    />
-                    <div className="absolute inset-0 bg-gradient-to-t from-stone-950/85 via-stone-950/20 to-transparent" />
-
-                    {/* Top Floating Badge */}
-                    <div className="absolute left-4 top-4 inline-flex items-center gap-1.5 rounded-full bg-stone-950/75 px-3 py-1 text-[11px] font-semibold tracking-wide text-champagne-200 backdrop-blur-md border border-white/10">
-                      <Crown className="h-3.5 w-3.5 text-champagne-300" />
-                      <span>{currentSlide.spotlightTag}</span>
-                    </div>
-
-                    {/* Bottom Editorial Caption Card */}
+                {/* Featured Houses / Brands in Slide (Dynamic Lookup) */}
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <span className="text-[11px] font-semibold uppercase tracking-widest text-stone-300 mr-1">
+                    Tâm điểm:
+                  </span>
+                  {currentSlide.brandNames.map((brandName) => (
                     <Link
-                      to={currentSlide.ctaTo}
-                      className="group absolute bottom-4 left-4 right-4 flex items-center justify-between gap-3 rounded-2xl border border-white/15 bg-stone-950/80 p-4 backdrop-blur-md transition-colors hover:bg-stone-950/95"
+                      key={brandName}
+                      to={resolveBrandLink(brandName)}
+                      title={`Duyệt mỹ phẩm thương hiệu ${brandName}`}
+                      className="inline-flex items-center gap-1 rounded-full border border-white/25 bg-white/10 backdrop-blur-sm px-3.5 py-1 text-xs font-semibold text-white hover:border-white hover:bg-white hover:text-stone-950 transition-all"
                     >
-                      <div className="min-w-0">
-                        <p className="font-serif text-base font-bold text-white truncate">
-                          {currentSlide.spotlightTitle}
-                        </p>
-                        <p className="mt-0.5 text-xs text-stone-300 line-clamp-1">
-                          {currentSlide.spotlightDesc}
-                        </p>
-                      </div>
-                      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white text-stone-950 transition-transform group-hover:translate-x-0.5">
-                        <ArrowRight className="h-4 w-4" />
-                      </span>
+                      <span>{brandName}</span>
+                      <ArrowRight className="h-2.5 w-2.5 opacity-70" />
                     </Link>
-                  </div>
+                  ))}
+                </div>
+
+                {/* Action Buttons */}
+                <div className="flex flex-wrap items-center gap-3.5 pt-2">
+                  <Link
+                    to={currentSlide.ctaTo}
+                    className="inline-flex items-center gap-2.5 rounded-full bg-white px-7 py-3.5 text-sm font-bold text-stone-950 hover:bg-champagne-100 transition-colors"
+                  >
+                    <span>{currentSlide.ctaLabel}</span>
+                    <ArrowRight className="h-4 w-4" />
+                  </Link>
+
+                  <Link
+                    to={currentSlide.secondaryTo}
+                    className="inline-flex items-center gap-2 rounded-full border border-white/35 bg-stone-950/25 px-6 py-3.5 text-sm font-semibold text-white backdrop-blur-sm hover:bg-white/15 transition-colors"
+                  >
+                    <span>{currentSlide.secondaryLabel}</span>
+                  </Link>
                 </div>
               </div>
             </div>
-          </div>
 
-          {/* Slider Navigation Bar: Numbered Dots + Arrows */}
-          <div className="mt-10 flex items-center justify-between border-t border-white/10 pt-5">
-            <div className="flex items-center gap-2.5" role="tablist" aria-label="Chọn slide chiến dịch">
-              {heroSlides.map((slide, index) => {
-                const isActive = index === activeSlide;
-                return (
-                  <button
-                    key={slide.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={isActive}
-                    aria-label={`Chuyển đến chiến dịch ${index + 1}: ${slide.title}`}
-                    onClick={() => setActiveSlide(index)}
-                    className={`group flex items-center gap-2 rounded-full px-3 py-1.5 text-xs font-bold transition-all ${
-                      isActive
-                        ? 'bg-white text-stone-950 shadow-sm'
-                        : 'bg-white/10 text-stone-300 hover:bg-white/20 hover:text-white'
-                    }`}
-                  >
-                    <span>0{index + 1}</span>
-                    {isActive && (
-                      <span className="hidden sm:inline max-w-[150px] truncate font-medium">
-                        • {slide.ctaLabel.replace('Khám phá ', '').replace('Mua sắm ', '')}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
+            {/* Slider Navigation Bar: Numbered Dots + Spotlight Note + Play/Pause & Arrows */}
+            <div className="mt-10 flex flex-wrap items-center justify-between gap-4 border-t border-white/15 pt-5">
+              <div className="flex items-center gap-2" role="tablist" aria-label="Chọn slide chiến dịch">
+                {heroSlides.map((slide, index) => {
+                  const isActive = index === activeSlide;
+                  return (
+                    <button
+                      key={slide.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={isActive}
+                      aria-label={`Chuyển đến chiến dịch ${index + 1}: ${slide.title}`}
+                      onClick={() => setActiveSlide(index)}
+                      className={`group flex items-center gap-2 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-all ${
+                        isActive
+                          ? 'bg-white text-stone-950'
+                          : 'bg-white/10 text-stone-200 hover:bg-white/20 hover:text-white'
+                      }`}
+                    >
+                      <span>0{index + 1}</span>
+                      {isActive && (
+                        <span className="hidden sm:inline max-w-[160px] truncate font-medium">
+                          • {slide.ctaLabel.replace('Khám phá ', '').replace('Mua sắm ', '')}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
 
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={handlePrevSlide}
-                aria-label="Chiến dịch trước"
-                className="flex h-10 w-10 items-center justify-center rounded-full border border-white/20 bg-white/5 text-white hover:bg-white hover:text-stone-950 transition-colors"
-              >
-                <ChevronLeft className="h-4 w-4" />
-              </button>
-              <button
-                type="button"
-                onClick={handleNextSlide}
-                aria-label="Chiến dịch tiếp theo"
-                className="flex h-10 w-10 items-center justify-center rounded-full border border-white/20 bg-white/5 text-white hover:bg-white hover:text-stone-950 transition-colors"
-              >
-                <ChevronRight className="h-4 w-4" />
-              </button>
+              <div className="flex items-center gap-2">
+                <span className="hidden lg:inline-flex items-center gap-1.5 mr-3 text-xs font-medium text-stone-200/90">
+                  <Sparkles className="h-3.5 w-3.5 text-champagne-300" />
+                  <span>{currentSlide.spotlightTag}</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setUserPaused((prev) => !prev)}
+                  aria-label={userPaused ? 'Tiếp tục trình chiếu tự động' : 'Tạm dừng trình chiếu tự động'}
+                  title={userPaused ? 'Tiếp tục trình chiếu' : 'Tạm dừng trình chiếu'}
+                  className="flex h-9 w-9 items-center justify-center rounded-full border border-white/25 bg-stone-950/30 text-white backdrop-blur-sm hover:bg-white hover:text-stone-950 transition-colors"
+                >
+                  {userPaused ? <Play className="h-3.5 w-3.5 ml-0.5" /> : <Pause className="h-3.5 w-3.5" />}
+                </button>
+                <button
+                  type="button"
+                  onClick={handlePrevSlide}
+                  aria-label="Chiến dịch trước"
+                  className="flex h-9 w-9 items-center justify-center rounded-full border border-white/25 bg-stone-950/30 text-white backdrop-blur-sm hover:bg-white hover:text-stone-950 transition-colors"
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={handleNextSlide}
+                  aria-label="Chiến dịch tiếp theo"
+                  className="flex h-9 w-9 items-center justify-center rounded-full border border-white/25 bg-stone-950/30 text-white backdrop-blur-sm hover:bg-white hover:text-stone-950 transition-colors"
+                >
+                  <ChevronRight className="h-4 w-4" />
+                </button>
+              </div>
             </div>
           </div>
         </div>
 
         {/* 2. BRAND TRUST BAR (4 CAM KẾT THƯƠNG HIỆU) */}
-        <div className="border-t border-white/10 bg-stone-950/70 backdrop-blur-md">
+        <div className="border-b border-stone-200/80 bg-white">
           <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-5">
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
               {TRUST_COMMITMENTS.map((item) => {
                 const IconComp = item.icon;
                 return (
                   <div key={item.title} className="flex items-start gap-3.5">
-                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-champagne-200/10 text-champagne-300 ring-1 ring-champagne-300/20">
-                      <IconComp className="h-5 w-5" />
+                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-stone-200/80 bg-[#FAF8F5] text-lumiere-700">
+                      <IconComp className="h-4 w-4 stroke-[1.8]" />
                     </div>
                     <div className="min-w-0">
-                      <p className="text-xs sm:text-sm font-bold text-white">{item.title}</p>
-                      <p className="mt-0.5 text-xs text-stone-400 leading-snug">{item.desc}</p>
+                      <p className="text-xs sm:text-sm font-bold text-stone-950">{item.title}</p>
+                      <p className="mt-0.5 text-xs text-stone-500 leading-snug">{item.desc}</p>
                     </div>
                   </div>
                 );
@@ -534,8 +529,8 @@ export function HomePage() {
       <section className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-8">
           <div>
-            <span className="text-xs font-bold uppercase tracking-[0.22em] text-lumiere-700">
-              Luxury Beauty Universes
+            <span className="text-xs font-bold uppercase tracking-[0.2em] text-lumiere-700">
+              Danh mục nổi bật
             </span>
             <h2 className="mt-1.5 font-serif text-2xl sm:text-3xl lg:text-4xl font-bold text-stone-950">
               Khám Phá Vũ Trụ Làm Đẹp
@@ -636,8 +631,8 @@ export function HomePage() {
       <section className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
         <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-5 mb-7">
           <div>
-            <span className="text-xs font-bold uppercase tracking-[0.22em] text-lumiere-700">
-              Curated Bestsellers
+            <span className="text-xs font-bold uppercase tracking-[0.2em] text-lumiere-700">
+              Tuyển chọn bán chạy
             </span>
             <h2 className="mt-1.5 font-serif text-2xl sm:text-3xl lg:text-4xl font-bold text-stone-950">
               Kệ Hàng Tuyển Chọn Tại Lumière
@@ -758,7 +753,7 @@ export function HomePage() {
             <div className="relative max-w-md space-y-3">
               <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-400/15 px-3 py-1 text-[11px] font-bold uppercase tracking-widest text-emerald-200 ring-1 ring-emerald-300/30">
                 <Droplets className="h-3.5 w-3.5" />
-                <span>Clinical Clarifying Edit</span>
+                <span>Giải pháp da dầu mụn</span>
               </span>
               <h3 className="font-serif text-2xl sm:text-3xl font-bold leading-tight text-white">
                 Routine Cho Da Dầu Mụn &amp; Nhạy Cảm
@@ -796,7 +791,7 @@ export function HomePage() {
             <div className="relative max-w-md space-y-3">
               <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-300/15 px-3 py-1 text-[11px] font-bold uppercase tracking-widest text-champagne-200 ring-1 ring-champagne-300/30">
                 <Sun className="h-3.5 w-3.5" />
-                <span>SPF50+ PA++++ Defense</span>
+                <span>Bảo vệ phổ rộng SPF50+</span>
               </span>
               <h3 className="font-serif text-2xl sm:text-3xl font-bold leading-tight text-white">
                 Tủ Đồ Chống Nắng UV Mùa Hè
@@ -905,9 +900,9 @@ export function HomePage() {
         <section className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
           <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-8">
             <div>
-              <div className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-[0.22em] text-champagne-700">
+              <div className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-[0.2em] text-lumiere-700">
                 <BadgeCheck className="h-4 w-4 text-lumiere-700" />
-                <span>Official Brand Mall</span>
+                <span>Đối tác phân phối chính hãng</span>
               </div>
               <h2 className="mt-1.5 font-serif text-2xl sm:text-3xl lg:text-4xl font-bold text-stone-950">
                 Gian Hàng Thương Hiệu Chính Hãng
@@ -924,29 +919,34 @@ export function HomePage() {
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
-            {brands.map((brand) => (
+            {brands.map((brand, index) => (
               <Link
                 key={brand.id}
                 to={`/products?brand_id=${brand.id}`}
-                className="group relative flex flex-col justify-between overflow-hidden rounded-2xl border border-stone-200/90 bg-white p-5 shadow-sm transition-all duration-300 hover:-translate-y-1 hover:border-stone-900 hover:shadow-lg"
+                className="group relative flex flex-col justify-between overflow-hidden rounded-2xl border border-stone-200/80 bg-white p-5 transition-all duration-300 hover:border-stone-950 hover:bg-[#FAF8F5]/70"
               >
                 <div className="flex items-center justify-between gap-2 text-[11px]">
                   <span className="inline-flex items-center gap-1 font-medium text-stone-500">
-                    <Globe2 className="h-3 w-3 text-champagne-600" />
+                    <Globe2 className="h-3 w-3 text-stone-400 group-hover:text-lumiere-700 transition-colors" />
                     <span>{brand.origin || 'Quốc tế'}</span>
                   </span>
-                  <span className="rounded-full bg-champagne-100/80 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-champagne-900">
-                    Official
+                  <span className="rounded-full border border-stone-200/80 bg-[#FAF8F5] px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-stone-600">
+                    Chính hãng
                   </span>
                 </div>
 
-                <div className="my-4">
-                  <p className="font-serif text-lg sm:text-xl font-bold tracking-tight text-stone-950 group-hover:text-lumiere-700 transition-colors truncate">
+                <div className="my-6 flex min-h-[2.75rem] items-center">
+                  <p
+                    className={`${getBrandWordmarkClass(
+                      brand.name,
+                      index
+                    )} text-stone-950 group-hover:text-lumiere-800 transition-colors line-clamp-2 leading-tight`}
+                  >
                     {brand.name}
                   </p>
                 </div>
 
-                <div className="flex items-center justify-between border-t border-stone-100 pt-3 text-xs">
+                <div className="flex items-center justify-between border-t border-stone-200/70 pt-3 text-xs">
                   <span className="font-medium text-stone-500">
                     {brand.product_count ?? 0} sản phẩm
                   </span>
@@ -963,13 +963,12 @@ export function HomePage() {
 
       {/* 8. LUMIÈRE BEAUTY CLUB INVITATION */}
       <section className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-        <div className="relative overflow-hidden rounded-3xl bg-stone-950 px-6 py-10 sm:px-12 sm:py-14 text-white shadow-2xl">
-          <div className="pointer-events-none absolute -right-20 -top-20 h-72 w-72 rounded-full bg-lumiere-600/25 blur-3xl" />
-          <div className="pointer-events-none absolute -left-16 -bottom-20 h-64 w-64 rounded-full bg-champagne-400/15 blur-3xl" />
+        <div className="relative overflow-hidden rounded-3xl border border-champagne-300/30 bg-stone-950 px-6 py-10 sm:px-12 sm:py-14 text-white">
+          <div className="pointer-events-none absolute inset-x-10 top-0 h-px bg-gradient-to-r from-transparent via-champagne-300/60 to-transparent" />
 
           <div className="relative flex flex-col lg:flex-row lg:items-center justify-between gap-8">
             <div className="max-w-2xl space-y-3.5">
-              <div className="inline-flex items-center gap-2 rounded-full border border-champagne-300/30 bg-champagne-300/10 px-3.5 py-1 text-xs font-semibold text-champagne-200">
+              <div className="inline-flex items-center gap-2 rounded-full border border-champagne-300/35 bg-champagne-300/10 px-3.5 py-1 text-xs font-semibold text-champagne-200">
                 <Crown className="h-3.5 w-3.5 text-champagne-300" />
                 <span>LUMIÈRE BEAUTY CLUB • ĐẶC QUYỀN THÀNH VIÊN</span>
               </div>
@@ -985,7 +984,7 @@ export function HomePage() {
             <div className="flex flex-wrap gap-3.5 shrink-0">
               <Link
                 to="/register"
-                className="inline-flex items-center gap-2 rounded-full bg-white px-7 py-3.5 text-sm font-bold text-stone-950 shadow-lg hover:bg-champagne-100 transition-colors"
+                className="inline-flex items-center gap-2 rounded-full bg-white px-7 py-3.5 text-sm font-bold text-stone-950 hover:bg-champagne-100 transition-colors"
               >
                 <span>Gia nhập Beauty Club</span>
                 <ArrowRight className="h-4 w-4" />

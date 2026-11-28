@@ -182,7 +182,7 @@ export function OrdersPage() {
   return (
     <div className="pb-20">
       {/* Header Banner */}
-      <div className="border-b border-champagne-200/80 bg-gradient-to-br from-champagne-50 via-white to-lumiere-50/50">
+      <div className="bg-white border-b border-stone-200/80">
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-7 sm:py-9">
           <nav
             aria-label="Breadcrumb"
@@ -425,7 +425,7 @@ export function OrdersPage() {
                     <div className="flex flex-wrap items-center gap-2.5 ml-auto">
                       <div className="text-right mr-1">
                         <span className="block text-[11px] text-stone-400">Tổng thanh toán</span>
-                        <span className="text-lg font-extrabold text-lumiere-700">
+                        <span className="text-lg font-extrabold text-stone-950">
                           {formatCurrency(order.total_amount)}
                         </span>
                       </div>
