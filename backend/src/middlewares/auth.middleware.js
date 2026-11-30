@@ -114,8 +114,8 @@ const authenticate = asyncHandler(async (req, _res, next) => {
     );
   }
 
-  // Kiểm tra khóa tài khoản tức thời (Real-time Account Lockout Enforcement)
-  if (authRecord.safeUser.status === 'LOCKED') {
+  // Kiểm tra trạng thái hoạt động tức thời (Allowlist: chỉ cho phép ACTIVE)
+  if (authRecord.safeUser.status !== 'ACTIVE') {
     throw new AppError(
       403,
       'ACCOUNT_LOCKED',
@@ -152,9 +152,14 @@ const optionalAuth = asyncHandler(async (req, _res, next) => {
 
   try {
     const decoded = jwt.verify(token, JWT_SECRET, { algorithms: [JWT_ALGORITHM] });
+    const decodedUserId = Number(decoded?.id);
+    if (!decoded || !Number.isInteger(decodedUserId) || decodedUserId <= 0) {
+      req.user = null;
+      return next();
+    }
     const [revoked, authRecord] = await Promise.all([
       isTokenRevoked(decoded.jti),
-      fetchUserAuthRecordById(Number(decoded.id)),
+      fetchUserAuthRecordById(decodedUserId),
     ]);
     const isValidSession =
       !revoked &&

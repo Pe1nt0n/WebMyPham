@@ -20,13 +20,19 @@ describe('csv.js — RFC 4180 Escaping & Formula Injection Neutralization', () =
     assert.equal(escapeCsvCell(485000), '485000');
   });
 
-  it('neutralizes leading formula triggers (=, +, -, @, tab, CR) with single quote', () => {
+  it('neutralizes leading formula triggers (=, +, -, @, tab, CR, LF, and leading whitespace before triggers) with single quote', () => {
     assert.equal(escapeCsvCell("=CMD|'/C calc'!A0"), "'=CMD|'/C calc'!A0");
     assert.equal(escapeCsvCell('+SUM(1,2)'), "\"'+SUM(1,2)\"");
     assert.equal(escapeCsvCell('-2+3'), "'-2+3");
     assert.equal(escapeCsvCell('@SUM(A1:A5)'), "'@SUM(A1:A5)");
     assert.equal(escapeCsvCell('\t=1+1'), "'\t=1+1");
     assert.equal(escapeCsvCell('\r=1+1'), "\"'\r=1+1\"");
+    assert.equal(escapeCsvCell('\n=1+1'), "\"'\n=1+1\"");
+    assert.equal(escapeCsvCell('\nplain'), "\"'\nplain\"");
+    assert.equal(escapeCsvCell(' =1+1'), "' =1+1");
+    assert.equal(escapeCsvCell('  +cmd'), "'  +cmd");
+    assert.equal(escapeCsvCell('   -2+3'), "'   -2+3");
+    assert.equal(escapeCsvCell('  @SUM(A1)'), "'  @SUM(A1)");
   });
 
   it('wraps cells containing commas, quotes, or newlines per RFC 4180', () => {

@@ -131,9 +131,9 @@ CREATE TABLE orders (
     recipient_name VARCHAR(100) NOT NULL,
     recipient_phone VARCHAR(20) NOT NULL,
     order_date DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    subtotal_amount DECIMAL(12,2) NOT NULL DEFAULT 0,
+    subtotal_amount DECIMAL(14,2) NOT NULL DEFAULT 0,
     shipping_fee DECIMAL(12,2) NOT NULL DEFAULT 0,
-    discount_amount DECIMAL(12,2) NOT NULL DEFAULT 0,
+    discount_amount DECIMAL(14,2) NOT NULL DEFAULT 0,
     voucher_code VARCHAR(40) NULL,
     total_amount DECIMAL(14,2) NOT NULL DEFAULT 0,
     shipping_address VARCHAR(255) NOT NULL,
@@ -172,7 +172,8 @@ CREATE TABLE orders (
     INDEX idx_orders_payment_status (payment_status),
     INDEX idx_orders_order_date (order_date),
     INDEX idx_orders_status_order_date (status, order_date),
-    INDEX idx_orders_customer_order_date (customer_id, order_date)
+    INDEX idx_orders_customer_order_date (customer_id, order_date),
+    INDEX idx_orders_customer_voucher_status (customer_id, voucher_code, status)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- 2.7. Bảng chi tiết đơn hàng (order_details)
@@ -304,6 +305,14 @@ CREATE TABLE vouchers (
         CHECK (min_order_amount >= 0),
     CONSTRAINT chk_vouchers_max_discount_amount
         CHECK (max_discount_amount IS NULL OR max_discount_amount > 0),
+    CONSTRAINT chk_vouchers_usage_limit
+        CHECK (usage_limit IS NULL OR usage_limit > 0),
+    CONSTRAINT chk_vouchers_used_count_limit
+        CHECK (usage_limit IS NULL OR used_count <= usage_limit),
+    CONSTRAINT chk_vouchers_per_user_limit
+        CHECK (per_user_limit IS NULL OR per_user_limit > 0),
+    CONSTRAINT chk_vouchers_date_range
+        CHECK (starts_at IS NULL OR expires_at IS NULL OR starts_at <= expires_at),
     INDEX idx_vouchers_status_dates (status, starts_at, expires_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 

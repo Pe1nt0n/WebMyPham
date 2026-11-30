@@ -10,7 +10,8 @@ function escapeCsvCell(value) {
   }
   let str = String(value);
   // Chống CSV Formula Injection (Excel / Google Sheets / LibreOffice)
-  if (/^[=+\-@\t\r]/.test(str)) {
+  // Bắt cả ký tự điều khiển đầu chuỗi (\t, \r, \n) và khoảng trắng dẫn trước ký tự công thức (=, +, -, @)
+  if (/^[\t\r\n]|^\s*[=+\-@]/.test(str)) {
     str = `'${str}`;
   }
   if (/[",\r\n]/.test(str)) {

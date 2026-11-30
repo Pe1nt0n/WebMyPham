@@ -7,17 +7,31 @@ const AppError = require('./AppError');
 // Username: 3–50 ký tự chữ, số, dấu chấm, gạch dưới, gạch ngang (CẤM khoảng trắng và '@')
 const USERNAME_REGEX = /^[a-zA-Z0-9._-]{3,50}$/;
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const SAFE_HTTP_URL_REGEX = /^https?:\/\/\S+$/i;
-const SAFE_LOCAL_UPLOAD_URL_REGEX = /^\/uploads\/products\/[a-zA-Z0-9._-]+$/;
+const SAFE_HTTP_URL_REGEX = /^https?:\/\/[^\s"'<>]+$/i;
+const SAFE_LOCAL_UPLOAD_URL_REGEX = /^\/uploads\/products\/[a-zA-Z0-9_-]+\.(?:jpg|jpeg|png|webp)$/i;
 const MAX_BCRYPT_BYTES = 72;
 
 /**
  * Kiểm tra đường dẫn hình ảnh sản phẩm hợp lệ:
- * - Chấp nhận URL HTTP/HTTPS hoặc đường dẫn ảnh tải lên nội bộ (/uploads/products/<filename>)
+ * - Chấp nhận URL HTTP/HTTPS hợp lệ (không chứa dấu nháy/thẻ HTML) hoặc đường dẫn ảnh tải lên nội bộ (/uploads/products/<filename>.<ext>)
  */
 function isValidProductImageUrl(url) {
   if (typeof url !== 'string') return false;
-  return SAFE_HTTP_URL_REGEX.test(url) || SAFE_LOCAL_UPLOAD_URL_REGEX.test(url);
+  if (SAFE_LOCAL_UPLOAD_URL_REGEX.test(url)) {
+    return true;
+  }
+  if (!SAFE_HTTP_URL_REGEX.test(url)) {
+    return false;
+  }
+  try {
+    const parsed = new URL(url);
+    return (
+      (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
+      Boolean(parsed.hostname)
+    );
+  } catch (_err) {
+    return false;
+  }
 }
 
 /**

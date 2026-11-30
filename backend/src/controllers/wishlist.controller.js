@@ -68,7 +68,7 @@ const addToWishlist = asyncHandler(async (req, res) => {
   }
 
   await pool.query(
-    'INSERT IGNORE INTO wishlists (user_id, product_id) VALUES (?, ?)',
+    'INSERT INTO wishlists (user_id, product_id) VALUES (?, ?) ON DUPLICATE KEY UPDATE product_id = product_id',
     [req.user.id, productId]
   );
 

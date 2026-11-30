@@ -156,13 +156,7 @@ const upsertProductReview = asyncHandler(async (req, res) => {
 
   const verifiedOrderId = deliveredRows[0].order_id;
 
-  const [existingRows] = await pool.query(
-    'SELECT id FROM product_reviews WHERE product_id = ? AND user_id = ? LIMIT 1',
-    [productId, req.user.id]
-  );
-  const isNew = existingRows.length === 0;
-
-  await pool.query(
+  const [upsertResult] = await pool.query(
     `INSERT INTO product_reviews (product_id, user_id, order_id, rating, comment)
      VALUES (?, ?, ?, ?, ?)
      ON DUPLICATE KEY UPDATE
@@ -172,6 +166,7 @@ const upsertProductReview = asyncHandler(async (req, res) => {
        updated_at = CURRENT_TIMESTAMP`,
     [productId, req.user.id, verifiedOrderId, rating, comment]
   );
+  const isNew = upsertResult.affectedRows === 1;
 
   const [summary, [myRows]] = await Promise.all([
     fetchProductReviewSummary(productId),

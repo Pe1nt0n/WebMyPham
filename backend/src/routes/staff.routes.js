@@ -28,8 +28,15 @@ router.post('/brands', staffTaxonomyController.createBrand);
 router.put('/brands/:id', staffTaxonomyController.updateBrand);
 router.delete('/brands/:id', staffTaxonomyController.deleteBrand);
 
-// Tải ảnh sản phẩm trực tiếp (lưu cục bộ tại /uploads/products/)
-router.post('/uploads/product-image', uploadImageRateLimiter, staffUploadController.uploadProductImage);
+const uploadJsonParser = express.json({ limit: '5mb' });
+
+// Tải ảnh sản phẩm trực tiếp (lưu cục bộ tại /uploads/products/) — chỉ parse JSON 5MB sau khi đã xác thực SALES_STAFF & rate limit
+router.post(
+  '/uploads/product-image',
+  uploadImageRateLimiter,
+  uploadJsonParser,
+  staffUploadController.uploadProductImage
+);
 
 // 5.1. Quản lý Sản phẩm & Tồn kho
 router.get('/products', staffProductController.getStaffProducts);

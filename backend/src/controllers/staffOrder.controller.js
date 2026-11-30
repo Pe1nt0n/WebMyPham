@@ -448,15 +448,21 @@ const updateOrderStatus = asyncHandler(async (req, res) => {
             'Chỉ có thể chuyển trạng thái thanh toán sang REFUNDED đối với đơn hàng đã hủy và đã thanh toán (PAID).'
           );
         }
+      } else if (requestedPaymentStatus === 'UNPAID' && nextStatus === 'DELIVERED') {
+        throw new AppError(
+          400,
+          'INVALID_PAYMENT_STATUS',
+          'Không thể đặt hoặc giữ trạng thái thanh toán UNPAID đối với đơn hàng đã giao thành công (DELIVERED).'
+        );
       } else if (
         requestedPaymentStatus === 'UNPAID' &&
-        nextStatus === 'DELIVERED' &&
-        order.payment_status === 'PAID'
+        order.payment_status === 'PAID' &&
+        ['PENDING', 'APPROVED', 'SHIPPING', 'DELIVERED'].includes(nextStatus)
       ) {
         throw new AppError(
           400,
           'INVALID_PAYMENT_STATUS',
-          'Không thể hoàn tác trạng thái thanh toán về UNPAID đối với đơn hàng đã giao và đã thanh toán.'
+          'Không thể hoàn tác trạng thái thanh toán từ PAID về UNPAID đối với đơn hàng đang hoạt động.'
         );
       } else if (!['PENDING', 'APPROVED', 'SHIPPING', 'DELIVERED'].includes(nextStatus)) {
         throw new AppError(

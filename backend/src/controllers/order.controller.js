@@ -140,7 +140,15 @@ const createOrder = asyncHandler(async (req, res) => {
       );
     }
 
-    mergedItemsMap.set(prodId, (mergedItemsMap.get(prodId) || 0) + qty);
+    const nextQty = (mergedItemsMap.get(prodId) || 0) + qty;
+    if (nextQty > 100000) {
+      throw new AppError(
+        400,
+        'VALIDATION_ERROR',
+        'Tổng số lượng mỗi sản phẩm trong đơn không được vượt quá 100,000.'
+      );
+    }
+    mergedItemsMap.set(prodId, nextQty);
   }
 
   const productIds = Array.from(mergedItemsMap.keys());

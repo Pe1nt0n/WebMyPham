@@ -289,6 +289,16 @@ const createProduct = asyncHandler(async (req, res) => {
       ]
     );
 
+    if (stockQuantity > 0) {
+      await recordStockMovement(connection, {
+        productId: result.insertId,
+        actorId: req.user.id,
+        stockBefore: 0,
+        stockAfter: stockQuantity,
+        reason: 'Khởi tạo tồn kho ban đầu khi tạo sản phẩm',
+      });
+    }
+
     await recordAuditLog(connection, {
       actorId: req.user.id,
       action: 'PRODUCT_CREATE',

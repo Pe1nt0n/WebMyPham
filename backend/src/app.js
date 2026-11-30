@@ -18,7 +18,14 @@ app.disable('x-powered-by');
 if (process.env.TRUST_PROXY !== undefined && String(process.env.TRUST_PROXY).trim() !== '') {
   const rawTrust = String(process.env.TRUST_PROXY).trim().toLowerCase();
   if (rawTrust === 'true') {
-    app.set('trust proxy', true);
+    if (IS_PRODUCTION) {
+      console.warn(
+        '[SECURITY CONFIG] TRUST_PROXY=true không an toàn trên production (cho phép giả mạo X-Forwarded-For). Tự động hạ về 1.'
+      );
+      app.set('trust proxy', 1);
+    } else {
+      app.set('trust proxy', true);
+    }
   } else if (rawTrust === 'false') {
     app.set('trust proxy', false);
   } else if (/^\d+$/.test(rawTrust)) {
@@ -89,9 +96,14 @@ app.use('/api', (_req, res, next) => {
   next();
 });
 
-// Cho phép payload base64 tối đa 5MB riêng cho route upload ảnh sản phẩm; các route khác giữ giới hạn 100KB chống Payload DoS
-app.use('/api/staff/uploads', express.json({ limit: '5mb' }));
-app.use(express.json({ limit: '100kb' }));
+// Giới hạn 100KB toàn cục chống Payload DoS; riêng /api/staff/uploads chỉ parse JSON 5MB sau khi đã xác thực SALES_STAFF & rate limit trong staff.routes.js
+const defaultJsonParser = express.json({ limit: '100kb' });
+app.use((req, res, next) => {
+  if (req.path.startsWith('/api/staff/uploads')) {
+    return next();
+  }
+  return defaultJsonParser(req, res, next);
+});
 app.use(express.urlencoded({ extended: true, limit: '100kb' }));
 
 // 4. Mount toàn bộ REST API dưới tiền tố /api

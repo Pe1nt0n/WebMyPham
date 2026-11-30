@@ -181,4 +181,26 @@ describe('pricing.js — Voucher Validation & UTC+7 Comparisons', () => {
     const vnMidnight = parseDateInVietnamTz('2026-06-01');
     assert.equal(vnMidnight.toISOString(), '2026-05-31T17:00:00.000Z');
   });
+
+  it('rejects calendar rollover, invalid hours, and out-of-range years in parseDateInVietnamTz / formatDateTimeVietnam', () => {
+    for (const invalid of [
+      '2026-02-31',
+      '2026-02-29',
+      '2026-06-01 25:00:00',
+      '2026-06-01T24:00:00',
+      '2026-06-01 12:60:00',
+      '0500-01-01',
+      '2101-01-01',
+      '+010000-01-01',
+    ]) {
+      assert.equal(parseDateInVietnamTz(invalid), null, `Expected null for ${invalid}`);
+      assert.equal(formatDateTimeVietnam(invalid), null, `Expected null for ${invalid}`);
+    }
+
+    // Valid leap-day datetime in Vietnam TZ
+    const leapDate = parseDateInVietnamTz('2024-02-29 12:30:00');
+    assert.ok(leapDate instanceof Date);
+    assert.equal(leapDate.toISOString(), '2024-02-29T05:30:00.000Z');
+    assert.equal(formatDateTimeVietnam('2024-02-29 12:30:00'), '2024-02-29 12:30:00');
+  });
 });

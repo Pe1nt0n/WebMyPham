@@ -15,8 +15,10 @@ function createRateLimiter({
 
   return (req, res, next) => {
     const now = Date.now();
-    const windowMs = Math.max(1000, windowMsResolver());
-    const maxRequests = Math.max(1, maxResolver());
+    const rawWindowMs = Number(windowMsResolver());
+    const rawMaxRequests = Number(maxResolver());
+    const windowMs = Number.isFinite(rawWindowMs) ? Math.max(1000, rawWindowMs) : 15 * 60 * 1000;
+    const maxRequests = Number.isFinite(rawMaxRequests) ? Math.max(1, rawMaxRequests) : 30;
 
     const clientIp = req.ip || req.socket?.remoteAddress || 'unknown';
     const bucketKey = `${keyPrefix}:${clientIp}`;
@@ -75,7 +77,11 @@ const authRateLimiter = createRateLimiter({ keyPrefix: 'auth' });
 
 function resolveGranularLimit(envKey, defaultMax) {
   if (process.env[envKey] !== undefined && String(process.env[envKey]).trim() !== '') {
-    return Number(process.env[envKey]);
+    const parsed = Number(process.env[envKey]);
+    if (Number.isFinite(parsed) && parsed > 0) {
+      return parsed;
+    }
+    return defaultMax;
   }
   const authMax = Number(process.env.AUTH_RATE_LIMIT_MAX);
   if (Number.isFinite(authMax) && authMax > 100) {

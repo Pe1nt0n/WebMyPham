@@ -7,6 +7,7 @@ const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const {
+  NODE_ENV,
   IS_PRODUCTION,
   JWT_SECRET,
   JWT_EXPIRES_IN,
@@ -515,7 +516,11 @@ const forgotPassword = asyncHandler(async (req, res) => {
         [userId, tokenHash]
       );
 
-      if (!IS_PRODUCTION) {
+      const allowDevResetCode =
+        !IS_PRODUCTION &&
+        (NODE_ENV === 'development' || NODE_ENV === 'test') &&
+        String(process.env.ALLOW_DEV_RESET_CODE || '').trim().toLowerCase() !== 'false';
+      if (allowDevResetCode) {
         responseData.dev_reset_code = resetCode;
       }
     }

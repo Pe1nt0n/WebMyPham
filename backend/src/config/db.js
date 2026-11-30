@@ -19,12 +19,18 @@ const pool = mysql.createPool({
   decimalNumbers: true,
   waitForConnections: true,
   connectionLimit: 10,
-  queueLimit: 0,
+  queueLimit: 50,
+  enableKeepAlive: true,
+  connectTimeout: 10000,
 });
 
 // Đảm bảo mọi kết nối vật lý trong Pool đều thiết lập session time_zone Việt Nam (+07:00)
 pool.on('connection', (connection) => {
-  connection.query("SET time_zone = '+07:00'");
+  connection.query("SET time_zone = '+07:00'", (err) => {
+    if (err) {
+      console.error('[MYSQL] Không thể thiết lập session time_zone +07:00:', err.message);
+    }
+  });
 });
 
 /**

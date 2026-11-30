@@ -7,35 +7,108 @@ const AppError = require('./AppError');
 const FREE_SHIPPING_THRESHOLD = 499000;
 const STANDARD_SHIPPING_FEE = 30000;
 const VIETNAM_OFFSET_MS = 7 * 60 * 60 * 1000;
+const MIN_VALID_YEAR = 1970;
+const MAX_VALID_YEAR = 2100;
+
+function isValidCalendarDate(year, month, day) {
+  if (
+    year < MIN_VALID_YEAR ||
+    year > MAX_VALID_YEAR ||
+    month < 1 ||
+    month > 12 ||
+    day < 1 ||
+    day > 31
+  ) {
+    return false;
+  }
+  const dateObj = new Date(Date.UTC(year, month - 1, day));
+  return (
+    dateObj.getUTCFullYear() === year &&
+    dateObj.getUTCMonth() === month - 1 &&
+    dateObj.getUTCDate() === day
+  );
+}
+
+function isWithinVietnamYearBounds(dateObj) {
+  if (!dateObj || Number.isNaN(dateObj.getTime())) {
+    return false;
+  }
+  const vnYear = new Date(dateObj.getTime() + VIETNAM_OFFSET_MS).getUTCFullYear();
+  return vnYear >= MIN_VALID_YEAR && vnYear <= MAX_VALID_YEAR;
+}
 
 function parseDateInVietnamTz(value) {
   if (value === undefined || value === null || value === '') {
     return null;
   }
   if (value instanceof Date) {
-    return Number.isNaN(value.getTime()) ? null : value;
+    return isWithinVietnamYearBounds(value) ? value : null;
   }
   if (typeof value !== 'string') {
     const parsed = new Date(value);
-    return Number.isNaN(parsed.getTime()) ? null : parsed;
+    return isWithinVietnamYearBounds(parsed) ? parsed : null;
   }
   const trimmed = value.trim();
   if (!trimmed) {
     return null;
   }
 
-  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+  const dateOnlyMatch = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (dateOnlyMatch) {
+    const year = Number(dateOnlyMatch[1]);
+    const month = Number(dateOnlyMatch[2]);
+    const day = Number(dateOnlyMatch[3]);
+    if (!isValidCalendarDate(year, month, day)) {
+      return null;
+    }
     const parsed = new Date(`${trimmed}T00:00:00+07:00`);
-    return Number.isNaN(parsed.getTime()) ? null : parsed;
+    return isWithinVietnamYearBounds(parsed) ? parsed : null;
   }
 
-  if (/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/.test(trimmed)) {
+  const localDateTimeMatch = trimmed.match(
+    /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?$/
+  );
+  if (localDateTimeMatch) {
+    const year = Number(localDateTimeMatch[1]);
+    const month = Number(localDateTimeMatch[2]);
+    const day = Number(localDateTimeMatch[3]);
+    const hour = Number(localDateTimeMatch[4]);
+    const minute = Number(localDateTimeMatch[5]);
+    const second = localDateTimeMatch[6] !== undefined ? Number(localDateTimeMatch[6]) : 0;
+    if (
+      !isValidCalendarDate(year, month, day) ||
+      hour > 23 ||
+      minute > 59 ||
+      second > 59
+    ) {
+      return null;
+    }
     const parsed = new Date(`${trimmed.replace(' ', 'T')}+07:00`);
-    return Number.isNaN(parsed.getTime()) ? null : parsed;
+    return isWithinVietnamYearBounds(parsed) ? parsed : null;
+  }
+
+  const isoTzMatch = trimmed.match(
+    /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})$/i
+  );
+  if (isoTzMatch) {
+    const year = Number(isoTzMatch[1]);
+    const month = Number(isoTzMatch[2]);
+    const day = Number(isoTzMatch[3]);
+    const hour = Number(isoTzMatch[4]);
+    const minute = Number(isoTzMatch[5]);
+    const second = isoTzMatch[6] !== undefined ? Number(isoTzMatch[6]) : 0;
+    if (
+      !isValidCalendarDate(year, month, day) ||
+      hour > 23 ||
+      minute > 59 ||
+      second > 59
+    ) {
+      return null;
+    }
   }
 
   const parsed = new Date(trimmed);
-  return Number.isNaN(parsed.getTime()) ? null : parsed;
+  return isWithinVietnamYearBounds(parsed) ? parsed : null;
 }
 
 function formatDateTimeVietnam(value) {
@@ -44,7 +117,11 @@ function formatDateTimeVietnam(value) {
     return null;
   }
   const vnTime = new Date(parsed.getTime() + VIETNAM_OFFSET_MS);
-  const yyyy = vnTime.getUTCFullYear();
+  const yearNum = vnTime.getUTCFullYear();
+  if (yearNum < MIN_VALID_YEAR || yearNum > MAX_VALID_YEAR) {
+    return null;
+  }
+  const yyyy = String(yearNum).padStart(4, '0');
   const mm = String(vnTime.getUTCMonth() + 1).padStart(2, '0');
   const dd = String(vnTime.getUTCDate()).padStart(2, '0');
   const hh = String(vnTime.getUTCHours()).padStart(2, '0');

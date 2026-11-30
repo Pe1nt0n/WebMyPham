@@ -97,7 +97,15 @@ const syncCart = asyncHandler(async (req, res) => {
         'Mỗi mặt hàng trong giỏ phải có product_id và quantity nguyên dương hợp lệ.'
       );
     }
-    mergedMap.set(productId, (mergedMap.get(productId) || 0) + quantity);
+    const nextQty = (mergedMap.get(productId) || 0) + quantity;
+    if (nextQty > 100000) {
+      throw new AppError(
+        400,
+        'VALIDATION_ERROR',
+        'Tổng số lượng mỗi sản phẩm trong giỏ không được vượt quá 100,000.'
+      );
+    }
+    mergedMap.set(productId, nextQty);
   }
 
   const connection = await pool.getConnection();

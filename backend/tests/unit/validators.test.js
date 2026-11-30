@@ -123,10 +123,18 @@ describe('validators.js — Product Image URL Security', () => {
     assert.equal(isValidProductImageUrl('/uploads/products/prod_2026-01.webp'), true);
   });
 
-  it('rejects path traversal, javascript/data URLs, and arbitrary paths', () => {
+  it('rejects path traversal, non-image local extensions, javascript/data URLs, HTML-injection chars, and arbitrary paths', () => {
     assert.equal(isValidProductImageUrl('/uploads/../etc/passwd'), false);
     assert.equal(isValidProductImageUrl('/uploads/products/../secret.png'), false);
     assert.equal(isValidProductImageUrl('/uploads/products/sub/a.png'), false);
+    assert.equal(isValidProductImageUrl('/uploads/products/xss.svg'), false);
+    assert.equal(isValidProductImageUrl('/uploads/products/shell.html'), false);
+    assert.equal(isValidProductImageUrl('/uploads/products/a.gif'), false);
+    assert.equal(isValidProductImageUrl('https://cdn.lumiere.vn/img.png"><script>alert(1)</script>'), false);
+    assert.equal(isValidProductImageUrl("https://cdn.lumiere.vn/img.png' onclick=alert(1)"), false);
+    assert.equal(isValidProductImageUrl('https://cdn.lumiere.vn/<bad>.png'), false);
+    assert.equal(isValidProductImageUrl('https://cdn.lumiere.vn/a>b.png'), false);
+    assert.equal(isValidProductImageUrl('http://'), false);
     assert.equal(isValidProductImageUrl('javascript:alert(1)'), false);
     assert.equal(isValidProductImageUrl('data:image/png;base64,AAA'), false);
     assert.equal(isValidProductImageUrl(''), false);

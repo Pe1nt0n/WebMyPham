@@ -30,17 +30,41 @@ const ALLOWED_USER_STATUSES = ['ACTIVE', 'LOCKED'];
 /**
  * Truy vấn thông tin người dùng chuẩn (Tuyệt đối không trả cột password_hash)
  */
-async function fetchSafeUserById(userId, queryExecutor = pool) {
+async function fetchSafeUserById(userId, queryExecutor = pool, { forUpdate = false } = {}) {
+  const lockSql = forUpdate ? 'FOR UPDATE' : '';
   const [rows] = await queryExecutor.query(
     `SELECT u.id, u.username, u.full_name, u.email, u.phone, u.address,
             u.role_id, r.role_name, u.status, u.created_at
      FROM users u
      INNER JOIN roles r ON r.id = u.role_id
      WHERE u.id = ?
-     LIMIT 1`,
+     LIMIT 1
+     ${lockSql}`,
     [userId]
   );
   return rows[0] || null;
+}
+
+/**
+ * Đảm bảo hệ thống luôn còn ít nhất 1 tài khoản ADMIN đang ACTIVE
+ * (Chống 2 Admin khóa/hạ quyền/xóa chéo nhau dẫn đến mất quyền quản trị toàn hệ thống)
+ */
+async function assertNotLastActiveAdmin(connection, targetUserId) {
+  const [activeAdmins] = await connection.query(
+    `SELECT u.id
+     FROM users u
+     INNER JOIN roles r ON r.id = u.role_id
+     WHERE r.role_name = 'ADMIN' AND u.status = 'ACTIVE'
+     FOR UPDATE`
+  );
+  const remainingActiveAdmins = activeAdmins.filter((row) => row.id !== targetUserId);
+  if (remainingActiveAdmins.length === 0) {
+    throw new AppError(
+      400,
+      'LAST_ADMIN_FORBIDDEN',
+      'Không thể khóa, hạ quyền hoặc xóa tài khoản Quản trị viên (ADMIN) đang hoạt động cuối cùng của hệ thống!'
+    );
+  }
 }
 
 /**
@@ -435,6 +459,15 @@ const updateUser = asyncHandler(async (req, res) => {
       }
     }
 
+    // Bảo vệ Admin hoạt động cuối cùng khi hạ quyền hoặc khóa tài khoản Admin khác
+    if (
+      existing.role_name === 'ADMIN' &&
+      existing.status === 'ACTIVE' &&
+      (nextRoleName !== 'ADMIN' || nextStatus !== 'ACTIVE')
+    ) {
+      await assertNotLastActiveAdmin(connection, targetUserId);
+    }
+
     const [dupEmail] = await connection.query(
       'SELECT id FROM users WHERE email = ? AND id <> ? LIMIT 1',
       [email, targetUserId]
@@ -503,9 +536,17 @@ const changeUserRole = asyncHandler(async (req, res) => {
   try {
     await connection.beginTransaction();
 
-    const existing = await fetchSafeUserById(targetUserId, connection);
+    const existing = await fetchSafeUserById(targetUserId, connection, { forUpdate: true });
     if (!existing) {
       throw new AppError(404, 'NOT_FOUND', 'Không tìm thấy tài khoản người dùng.');
+    }
+
+    if (
+      existing.role_name === 'ADMIN' &&
+      existing.status === 'ACTIVE' &&
+      targetRole.role_name !== 'ADMIN'
+    ) {
+      await assertNotLastActiveAdmin(connection, targetUserId);
     }
 
     await connection.query('UPDATE users SET role_id = ? WHERE id = ?', [
@@ -560,9 +601,13 @@ const changeUserStatus = asyncHandler(async (req, res) => {
   try {
     await connection.beginTransaction();
 
-    const existing = await fetchSafeUserById(targetUserId, connection);
+    const existing = await fetchSafeUserById(targetUserId, connection, { forUpdate: true });
     if (!existing) {
       throw new AppError(404, 'NOT_FOUND', 'Không tìm thấy tài khoản người dùng.');
+    }
+
+    if (existing.role_name === 'ADMIN' && existing.status === 'ACTIVE' && nextStatus !== 'ACTIVE') {
+      await assertNotLastActiveAdmin(connection, targetUserId);
     }
 
     await connection.query('UPDATE users SET status = ? WHERE id = ?', [nextStatus, targetUserId]);
@@ -606,7 +651,11 @@ const deleteUser = asyncHandler(async (req, res) => {
     await connection.beginTransaction();
 
     const [lockedUsers] = await connection.query(
-      'SELECT id, username FROM users WHERE id = ? FOR UPDATE',
+      `SELECT u.id, u.username, u.status, r.role_name
+       FROM users u
+       INNER JOIN roles r ON r.id = u.role_id
+       WHERE u.id = ?
+       FOR UPDATE`,
       [targetUserId]
     );
 
@@ -614,7 +663,12 @@ const deleteUser = asyncHandler(async (req, res) => {
       throw new AppError(404, 'NOT_FOUND', 'Không tìm thấy tài khoản người dùng cần xóa.');
     }
 
-    const targetUsername = lockedUsers[0].username;
+    const targetUser = lockedUsers[0];
+    const targetUsername = targetUser.username;
+
+    if (targetUser.role_name === 'ADMIN' && targetUser.status === 'ACTIVE') {
+      await assertNotLastActiveAdmin(connection, targetUserId);
+    }
 
     const [[orderRef]] = await connection.query(
       'SELECT COUNT(*) AS count FROM orders WHERE customer_id = ? OR staff_id = ?',
