@@ -519,3 +519,42 @@ INSERT INTO product_reviews (id, product_id, user_id, order_id, rating, comment,
 (3, 8, 4, 1, 4, 'Màu hồng đào trầm Laydown lên môi tự nhiên, chất son tint nhẹ tênh không dính khẩu trang. Đóng gói giao hàng rất cẩn thận.', '2026-09-19 09:00:00', '2026-09-19 09:00:00'),
 (4, 11, 5, 2, 5, 'Dùng BHA 2% của Paula''s Choice đều đặn 3 tuần thấy mụn ẩn và sợi bã nhờn giảm hẳn, bề mặt da mịn hơn rõ rệt.', '2026-10-12 20:30:00', '2026-10-12 20:30:00'),
 (5, 17, 5, 2, 4, 'Serum Niacinamide giá hợp lý, hỗ trợ kiểm soát dầu vùng chữ T và làm mờ thâm mụn khá ổn. Giao hàng nhanh, hàng chính hãng.', '2026-10-13 08:45:00', '2026-10-13 08:45:00');
+
+-- 3.11. Dữ liệu bảng wishlists (4 mục yêu thích mẫu của khách hàng minhanh & quocbao)
+INSERT INTO wishlists (user_id, product_id, created_at) VALUES
+(5, 1, '2026-10-15 09:30:00'),
+(5, 15, '2026-10-20 20:10:00'),
+(6, 19, '2026-11-01 18:45:00'),
+(6, 11, '2026-11-05 11:20:00');
+
+-- 3.12. Dữ liệu bảng cart_items (2 mặt hàng đang lưu trong giỏ của khách hàng minhanh)
+INSERT INTO cart_items (user_id, product_id, quantity, updated_at) VALUES
+(5, 3, 1, '2026-11-18 09:00:00'),
+(5, 13, 2, '2026-11-18 09:05:00');
+
+-- 3.13. Dữ liệu bảng stock_movements (11 bút toán sổ cái tồn kho khớp 100% với 4 đơn đã duyệt & tồn kho hiện tại)
+INSERT INTO stock_movements (id, product_id, actor_id, order_id, change_amount, stock_before, stock_after, reason, created_at) VALUES
+(1, 1, 2, NULL, 10, 26, 36, 'Nhập bổ sung lô hàng mới từ nhà phân phối chính hãng', '2026-09-10 09:00:00'),
+(2, 1, 2, 1, -1, 36, 35, 'Xuất kho duyệt đơn hàng #1', '2026-09-15 10:30:00'),
+(3, 2, 2, 1, -1, 43, 42, 'Xuất kho duyệt đơn hàng #1', '2026-09-15 10:30:00'),
+(4, 8, 2, 1, -1, 3, 2, 'Xuất kho duyệt đơn hàng #1', '2026-09-15 10:30:00'),
+(5, 11, 2, 2, -1, 16, 15, 'Xuất kho duyệt đơn hàng #2', '2026-10-06 15:00:00'),
+(6, 17, 2, 2, -2, 40, 38, 'Xuất kho duyệt đơn hàng #2', '2026-10-06 15:00:00'),
+(7, 20, 3, 3, -1, 11, 10, 'Xuất kho duyệt đơn hàng #3', '2026-10-22 19:45:00'),
+(8, 7, 3, 3, -1, 46, 45, 'Xuất kho duyệt đơn hàng #3', '2026-10-22 19:45:00'),
+(9, 5, 2, 5, -1, 31, 30, 'Xuất kho duyệt đơn hàng #5', '2026-11-08 11:15:00'),
+(10, 16, 2, 5, -1, 17, 16, 'Xuất kho duyệt đơn hàng #5', '2026-11-08 11:15:00'),
+(11, 14, 2, 5, -2, 52, 50, 'Xuất kho duyệt đơn hàng #5', '2026-11-08 11:15:00');
+
+-- 3.14. Dữ liệu bảng audit_logs (10 bản ghi nhật ký kiểm toán hệ thống cho trang /admin/audit-logs)
+INSERT INTO audit_logs (id, actor_id, action, target_type, target_id, details, created_at) VALUES
+(1, 1, 'USER_CREATE', 'USER', 2, 'Tạo tài khoản ''nhanvien'' (SALES_STAFF, ACTIVE)', '2026-08-05 08:30:00'),
+(2, 1, 'USER_CREATE', 'USER', 3, 'Tạo tài khoản ''nhanvien2'' (SALES_STAFF, ACTIVE)', '2026-08-10 09:00:00'),
+(3, 2, 'PRODUCT_STOCK_ADJUST', 'PRODUCT', 1, 'Nhập bổ sung +10 sản phẩm Kem Chống Nắng La Roche-Posay (26 -> 36)', '2026-09-10 09:00:00'),
+(4, 1, 'USER_STATUS_CHANGE', 'USER', 7, 'Đổi trạng thái ''khachbikhoa'': ACTIVE -> LOCKED', '2026-09-12 11:15:00'),
+(5, 2, 'ORDER_APPROVE', 'ORDER', 1, 'Duyệt đơn hàng #1 và phát hành hóa đơn HD-20260915-0001', '2026-09-15 10:30:00'),
+(6, 2, 'ORDER_STATUS_UPDATE', 'ORDER', 1, 'Cập nhật đơn #1: status APPROVED -> DELIVERED, payment UNPAID -> PAID', '2026-09-17 15:20:00'),
+(7, 2, 'ORDER_APPROVE', 'ORDER', 2, 'Duyệt đơn hàng #2 và phát hành hóa đơn HD-20261006-0002', '2026-10-06 15:00:00'),
+(8, 3, 'ORDER_APPROVE', 'ORDER', 3, 'Duyệt đơn hàng #3 và phát hành hóa đơn HD-20261022-0003', '2026-10-22 19:45:00'),
+(9, 3, 'ORDER_CANCEL', 'ORDER', 4, 'Hủy đơn #4 từ PENDING (Khách hàng liên hệ hủy đơn để đổi sang dòng sản phẩm khác)', '2026-10-28 12:00:00'),
+(10, 2, 'ORDER_APPROVE', 'ORDER', 5, 'Duyệt đơn hàng #5 và phát hành hóa đơn HD-20261108-0005', '2026-11-08 11:15:00');
