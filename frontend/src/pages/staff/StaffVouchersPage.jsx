@@ -333,35 +333,54 @@ export function StaffVouchersPage() {
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+            <table className="w-full table-auto text-left text-sm">
+              <thead className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-bold uppercase tracking-wide text-slate-500">
                 <tr>
-                  <th className="px-4 py-3">Mã &amp; Mô tả</th>
-                  <th className="px-4 py-3">Mức giảm</th>
-                  <th className="px-4 py-3">Điều kiện đơn</th>
-                  <th className="px-4 py-3 text-center">Lượt dùng</th>
-                  <th className="px-4 py-3">Hiệu lực</th>
-                  <th className="px-4 py-3 text-center">Trạng thái</th>
-                  <th className="px-4 py-3 text-right">Thao tác</th>
+                  <th className="pl-3.5 pr-2 2xl:pl-4 2xl:pr-3 py-3">
+                    Mã &amp; Mô tả
+                  </th>
+                  <th className="px-2.5 2xl:px-3.5 py-3 whitespace-nowrap">
+                    Mức giảm
+                  </th>
+                  <th className="px-2.5 2xl:px-3.5 py-3 whitespace-nowrap">
+                    Điều kiện đơn
+                  </th>
+                  <th className="px-2 2xl:px-3.5 py-3 text-center whitespace-nowrap">
+                    Lượt dùng
+                  </th>
+                  <th className="px-2.5 2xl:px-3.5 py-3 whitespace-nowrap">
+                    Hiệu lực
+                  </th>
+                  <th className="px-2 2xl:px-3.5 py-3 text-center whitespace-nowrap">
+                    Trạng thái
+                  </th>
+                  <th className="pl-2 pr-3.5 2xl:pl-3 2xl:pr-4 py-3 text-right whitespace-nowrap">
+                    Thao tác
+                  </th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {filteredVouchers.map((v) => (
                   <tr key={v.id} className="hover:bg-slate-50/70 transition-colors">
-                    <td className="px-4 py-3.5">
-                      <span className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 font-mono text-xs font-bold text-emerald-800">
-                        <Tag className="h-3 w-3" />
-                        {v.code}
-                      </span>
-                      {v.description && (
-                        <p className="mt-1 text-xs text-slate-600 line-clamp-2 max-w-xs">
-                          {v.description}
-                        </p>
-                      )}
+                    <td className="pl-3.5 pr-2 2xl:pl-4 2xl:pr-3 py-3 align-middle">
+                      <div className="max-w-[165px] 2xl:max-w-xs">
+                        <span className="inline-flex items-center gap-1 rounded-lg bg-emerald-50 border border-emerald-200 px-2 py-0.5 font-mono text-xs font-bold text-emerald-800 whitespace-nowrap">
+                          <Tag className="h-3 w-3 shrink-0" />
+                          {v.code}
+                        </span>
+                        {v.description && (
+                          <p
+                            className="mt-1 text-[11px] text-slate-600 line-clamp-2"
+                            title={v.description}
+                          >
+                            {v.description}
+                          </p>
+                        )}
+                      </div>
                     </td>
 
-                    <td className="px-4 py-3.5 whitespace-nowrap">
-                      <p className="font-bold text-slate-900">
+                    <td className="px-2.5 2xl:px-3.5 py-3 align-middle whitespace-nowrap">
+                      <p className="text-xs sm:text-[13px] font-bold text-slate-900">
                         {v.discount_type === 'PERCENT'
                           ? `Giảm ${Number(v.discount_value)}%`
                           : `Giảm ${formatCurrency(v.discount_value)}`}
@@ -373,14 +392,14 @@ export function StaffVouchersPage() {
                       )}
                     </td>
 
-                    <td className="px-4 py-3.5 whitespace-nowrap text-xs text-slate-700">
-                      Đơn tối thiểu:{' '}
-                      <strong className="text-slate-900">
+                    <td className="px-2.5 2xl:px-3.5 py-3 align-middle whitespace-nowrap tabular-nums">
+                      <p className="text-[11px] text-slate-500">Đơn tối thiểu</p>
+                      <p className="text-xs font-bold text-slate-900 mt-0.5">
                         {formatCurrency(v.min_order_amount || 0)}
-                      </strong>
+                      </p>
                     </td>
 
-                    <td className="px-4 py-3.5 text-center whitespace-nowrap tabular-nums text-xs">
+                    <td className="px-2 2xl:px-3.5 py-3 align-middle text-center whitespace-nowrap tabular-nums text-xs">
                       <span className="font-bold text-slate-900">{v.used_count || 0}</span>
                       <span className="text-slate-400">
                         {' '}
@@ -388,21 +407,23 @@ export function StaffVouchersPage() {
                       </span>
                     </td>
 
-                    <td className="px-4 py-3.5 text-xs text-slate-600 tabular-nums">
+                    <td className="px-2.5 2xl:px-3.5 py-3 align-middle text-[11px] text-slate-600 tabular-nums whitespace-nowrap">
                       <div>Từ: {v.starts_at ? formatDateTime(v.starts_at) : 'Ngay lập tức'}</div>
-                      <div>Đến: {v.expires_at ? formatDateTime(v.expires_at) : 'Không giới hạn'}</div>
+                      <div className="mt-0.5">
+                        Đến: {v.expires_at ? formatDateTime(v.expires_at) : 'Không giới hạn'}
+                      </div>
                     </td>
 
-                    <td className="px-4 py-3.5 text-center whitespace-nowrap">
+                    <td className="px-2 2xl:px-3.5 py-3 align-middle text-center whitespace-nowrap">
                       <span
-                        className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold border ${
+                        className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold border ${
                           v.status === 'ACTIVE'
                             ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
                             : 'bg-slate-100 text-slate-600 border-slate-200'
                         }`}
                       >
                         <span
-                          className={`h-1.5 w-1.5 rounded-full ${
+                          className={`h-1.5 w-1.5 rounded-full shrink-0 ${
                             v.status === 'ACTIVE' ? 'bg-emerald-500' : 'bg-slate-400'
                           }`}
                         />
@@ -410,8 +431,8 @@ export function StaffVouchersPage() {
                       </span>
                     </td>
 
-                    <td className="px-4 py-3.5 text-right whitespace-nowrap">
-                      <div className="inline-flex items-center gap-1.5">
+                    <td className="pl-2 pr-3.5 2xl:pl-3 2xl:pr-4 py-3 align-middle text-right whitespace-nowrap">
+                      <div className="inline-flex items-center gap-1">
                         <button
                           type="button"
                           onClick={() => openEditModal(v)}

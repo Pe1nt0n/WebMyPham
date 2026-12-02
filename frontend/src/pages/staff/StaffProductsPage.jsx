@@ -524,16 +524,30 @@ export function StaffProductsPage() {
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead className="border-b border-slate-200/80 bg-slate-50/80 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+            <table className="w-full table-auto text-left text-sm">
+              <thead className="border-b border-slate-200/80 bg-slate-50/80 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
                 <tr>
-                  <th className="px-4 py-3.5 w-16">Mã SP</th>
-                  <th className="px-4 py-3.5">Sản phẩm &amp; Quy cách</th>
-                  <th className="px-4 py-3.5">Thương hiệu / Nhóm hàng</th>
-                  <th className="px-4 py-3.5 text-right">Giá niêm yết</th>
-                  <th className="px-4 py-3.5 text-center">Tồn kho</th>
-                  <th className="px-4 py-3.5 text-center">Trạng thái bán</th>
-                  <th className="px-5 py-3.5 text-right">Thao tác</th>
+                  <th className="pl-3.5 pr-2 2xl:pl-4 2xl:pr-3 py-3 whitespace-nowrap">
+                    Mã SP
+                  </th>
+                  <th className="px-2.5 2xl:px-3.5 py-3">
+                    Sản phẩm &amp; Quy cách
+                  </th>
+                  <th className="px-2.5 2xl:px-3.5 py-3 leading-tight">
+                    Thương hiệu / Nhóm hàng
+                  </th>
+                  <th className="px-2.5 2xl:px-3.5 py-3 text-right whitespace-nowrap">
+                    Giá niêm yết
+                  </th>
+                  <th className="px-2 2xl:px-3.5 py-3 text-center whitespace-nowrap">
+                    Tồn kho
+                  </th>
+                  <th className="px-2 2xl:px-3.5 py-3 text-center whitespace-nowrap">
+                    Trạng thái bán
+                  </th>
+                  <th className="pl-2 pr-3.5 2xl:pl-3 2xl:pr-4 py-3 text-right whitespace-nowrap">
+                    Thao tác
+                  </th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -553,13 +567,13 @@ export function StaffProductsPage() {
                           : 'hover:bg-slate-50/80'
                       }`}
                     >
-                      <td className="px-4 py-3.5 font-mono text-xs font-semibold text-slate-500 tabular-nums">
+                      <td className="pl-3.5 pr-2 2xl:pl-4 2xl:pr-3 py-3 align-middle font-mono text-xs font-semibold text-slate-500 whitespace-nowrap tabular-nums">
                         #{prod.id}
                       </td>
 
-                      <td className="px-4 py-3.5">
-                        <div className="flex items-center gap-3.5 max-w-md">
-                          <div className="h-12 w-12 shrink-0 overflow-hidden rounded-xl border border-slate-200/80 bg-white">
+                      <td className="px-2.5 2xl:px-3.5 py-3 align-middle">
+                        <div className="flex items-center gap-2.5 max-w-[205px] 2xl:max-w-md">
+                          <div className="h-10 w-10 shrink-0 overflow-hidden rounded-xl border border-slate-200/80 bg-white">
                             <ProductImage
                               src={prod.image_url}
                               alt={prod.name}
@@ -567,20 +581,21 @@ export function StaffProductsPage() {
                           </div>
                           <div className="min-w-0">
                             <p
-                              className={`font-semibold leading-snug line-clamp-2 ${
+                              className={`text-xs sm:text-[13px] font-semibold leading-snug line-clamp-2 ${
                                 isHidden ? 'text-slate-500' : 'text-slate-900'
                               }`}
+                              title={prod.name}
                             >
                               {prod.name}
                             </p>
-                            <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
+                            <div className="mt-1 flex flex-wrap items-center gap-1 text-[10px] text-slate-500">
                               {prod.volume && (
-                                <span className="rounded-md bg-slate-100 px-1.5 py-0.5 font-medium text-slate-700">
+                                <span className="rounded bg-slate-100 px-1.5 py-0.5 font-medium text-slate-700">
                                   {prod.volume}
                                 </span>
                               )}
                               {prod.skin_type && (
-                                <span className="rounded-md bg-slate-50 px-1.5 py-0.5 font-medium text-slate-600 border border-slate-200/80">
+                                <span className="rounded bg-slate-50 px-1.5 py-0.5 font-medium text-slate-600 border border-slate-200/80">
                                   {prod.skin_type}
                                 </span>
                               )}
@@ -589,31 +604,43 @@ export function StaffProductsPage() {
                         </div>
                       </td>
 
-                      <td className="px-4 py-3.5 whitespace-nowrap">
-                        <p className="font-semibold text-slate-800">
-                          {prod.brand_name}
-                          {prod.brand_origin && (
-                            <span className="ml-1 text-xs font-normal text-slate-400">
-                              ({prod.brand_origin})
-                            </span>
-                          )}
-                        </p>
-                        <p className="text-xs text-slate-500 mt-0.5">
-                          {prod.category_name}
-                        </p>
+                      <td className="px-2.5 2xl:px-3.5 py-3 align-middle">
+                        <div className="max-w-[130px] 2xl:max-w-[185px]">
+                          <p
+                            className="text-xs sm:text-[13px] font-semibold text-slate-800 truncate"
+                            title={
+                              prod.brand_origin
+                                ? `${prod.brand_name} (${prod.brand_origin})`
+                                : prod.brand_name
+                            }
+                          >
+                            {prod.brand_name}
+                            {prod.brand_origin && (
+                              <span className="ml-1 text-[11px] font-normal text-slate-400">
+                                ({prod.brand_origin})
+                              </span>
+                            )}
+                          </p>
+                          <p
+                            className="text-[11px] text-slate-500 mt-0.5 truncate"
+                            title={prod.category_name}
+                          >
+                            {prod.category_name}
+                          </p>
+                        </div>
                       </td>
 
-                      <td className="px-4 py-3.5 text-right font-bold text-slate-900 whitespace-nowrap tabular-nums">
+                      <td className="px-2.5 2xl:px-3.5 py-3 align-middle text-right text-xs sm:text-[13px] font-bold text-slate-900 whitespace-nowrap tabular-nums">
                         {formatCurrency(prod.price)}
                       </td>
 
-                      <td className="px-4 py-3.5 text-center whitespace-nowrap tabular-nums">
-                        <div className="inline-flex flex-col items-center gap-1.5">
+                      <td className="px-2 2xl:px-3.5 py-3 align-middle text-center whitespace-nowrap tabular-nums">
+                        <div className="inline-flex flex-col items-center gap-1">
                           <span
-                            className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold ${stockMeta.badgeClass}`}
+                            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold ${stockMeta.badgeClass}`}
                           >
                             <span
-                              className={`h-1.5 w-1.5 rounded-full ${stockMeta.dotClass}`}
+                              className={`h-1.5 w-1.5 rounded-full shrink-0 ${stockMeta.dotClass}`}
                             />
                             <span>
                               {prod.stock_quantity} • {stockMeta.label}
@@ -651,13 +678,13 @@ export function StaffProductsPage() {
                         </div>
                       </td>
 
-                      <td className="px-4 py-3.5 text-center whitespace-nowrap">
+                      <td className="px-2 2xl:px-3.5 py-3 align-middle text-center whitespace-nowrap">
                         <button
                           type="button"
                           disabled={togglingId === prod.id}
                           onClick={() => handleQuickToggleStatus(prod)}
                           title="Nhấn để chuyển đổi trạng thái hiển thị trên cửa hàng"
-                          className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold transition-all hover:opacity-85 disabled:opacity-50 ${statusMeta.badgeClass}`}
+                          className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold transition-all hover:opacity-85 disabled:opacity-50 ${statusMeta.badgeClass}`}
                         >
                           {togglingId === prod.id ? (
                             <Loader2 className="h-3 w-3 animate-spin" />
@@ -670,35 +697,35 @@ export function StaffProductsPage() {
                         </button>
                       </td>
 
-                      <td className="px-5 py-3.5 text-right whitespace-nowrap">
-                        <div className="inline-flex items-center gap-1.5">
+                      <td className="pl-2 pr-3.5 2xl:pl-3 2xl:pr-4 py-3 align-middle text-right">
+                        <div className="flex flex-wrap items-center justify-end gap-1">
                           <button
                             type="button"
                             onClick={() => handleOpenStockLedger(prod)}
-                            className="inline-flex items-center gap-1 rounded-xl border border-slate-200/90 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-600 shadow-sm hover:border-sky-300 hover:bg-sky-50 hover:text-sky-700 transition-colors"
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200/90 bg-white px-2 py-1 text-[11px] font-semibold text-slate-600 shadow-sm hover:border-sky-300 hover:bg-sky-50 hover:text-sky-700 transition-colors whitespace-nowrap"
                             title="Xem lịch sử biến động tồn kho của sản phẩm này"
                           >
-                            <History className="h-3.5 w-3.5" />
+                            <History className="h-3.5 w-3.5 shrink-0" />
                             <span>Lịch sử</span>
                           </button>
 
                           <button
                             type="button"
                             onClick={() => handleOpenEdit(prod)}
-                            className="inline-flex items-center gap-1 rounded-xl border border-slate-200/90 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 shadow-sm hover:border-emerald-300 hover:bg-emerald-50/60 hover:text-emerald-800 transition-colors"
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200/90 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 shadow-sm hover:border-emerald-300 hover:bg-emerald-50/60 hover:text-emerald-800 transition-colors whitespace-nowrap"
                             title="Cập nhật thông tin hoặc bổ sung tồn kho"
                           >
-                            <Pencil className="h-3.5 w-3.5" />
+                            <Pencil className="h-3.5 w-3.5 shrink-0" />
                             <span>Cập nhật</span>
                           </button>
 
                           <button
                             type="button"
                             onClick={() => setDeletingProduct(prod)}
-                            className="inline-flex items-center gap-1 rounded-xl border border-rose-200/80 bg-white px-2.5 py-1.5 text-xs font-semibold text-rose-600 hover:bg-rose-50 transition-colors"
+                            className="inline-flex items-center gap-1 rounded-lg border border-rose-200/80 bg-white px-2 py-1 text-[11px] font-semibold text-rose-600 hover:bg-rose-50 transition-colors whitespace-nowrap"
                             title="Xóa hoặc ngừng hiển thị sản phẩm"
                           >
-                            <Trash2 className="h-3.5 w-3.5" />
+                            <Trash2 className="h-3.5 w-3.5 shrink-0" />
                             <span>Xóa</span>
                           </button>
                         </div>

@@ -403,17 +403,33 @@ export function StaffInvoicesPage() {
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead className="border-b border-slate-200/80 bg-slate-50/80 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+            <table className="w-full table-auto text-left text-sm">
+              <thead className="border-b border-slate-200/80 bg-slate-50/80 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
                 <tr>
-                  <th className="px-4 py-3.5">Số chứng từ</th>
-                  <th className="px-3 py-3.5">Đơn gốc</th>
-                  <th className="px-4 py-3.5">Người nhận hàng</th>
-                  <th className="px-4 py-3.5">Nhân sự lập phiếu</th>
-                  <th className="px-4 py-3.5">Thời điểm xuất</th>
-                  <th className="px-4 py-3.5 text-right">Giá trị</th>
-                  <th className="px-4 py-3.5 text-center">Hiệu lực chứng từ</th>
-                  <th className="px-5 py-3.5 text-right">Xem &amp; In ấn</th>
+                  <th className="pl-3.5 pr-2 2xl:pl-4 2xl:pr-3 py-3 whitespace-nowrap">
+                    Số chứng từ
+                  </th>
+                  <th className="px-2 2xl:px-3 py-3 whitespace-nowrap">
+                    Đơn gốc
+                  </th>
+                  <th className="px-2 2xl:px-3.5 py-3 leading-tight">
+                    Người nhận hàng
+                  </th>
+                  <th className="px-2 2xl:px-3.5 py-3 leading-tight">
+                    Nhân sự lập phiếu
+                  </th>
+                  <th className="px-2 2xl:px-3.5 py-3 leading-tight whitespace-nowrap">
+                    Thời điểm xuất
+                  </th>
+                  <th className="px-2 2xl:px-3.5 py-3 text-right whitespace-nowrap">
+                    Giá trị
+                  </th>
+                  <th className="px-2 2xl:px-3.5 py-3 text-center leading-tight">
+                    Hiệu lực chứng từ
+                  </th>
+                  <th className="pl-2 pr-3.5 2xl:pl-3 2xl:pr-4 py-3 text-right whitespace-nowrap">
+                    Xem &amp; In ấn
+                  </th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -428,6 +444,11 @@ export function StaffInvoicesPage() {
                   const paymentStatusMeta = getStaffPaymentStatusMeta(
                     inv.payment_status
                   );
+                  const formattedIssuedDate = formatDateTime(inv.issued_date);
+                  const [issuedTimePart, issuedDatePart] =
+                    formattedIssuedDate.includes(' - ')
+                      ? formattedIssuedDate.split(' - ')
+                      : ['', formattedIssuedDate];
 
                   return (
                     <tr
@@ -438,67 +459,86 @@ export function StaffInvoicesPage() {
                           : 'hover:bg-slate-50/80'
                       }`}
                     >
-                      <td className="px-4 py-3.5 whitespace-nowrap">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            navigate(`/staff/invoices/${inv.id}/print`)
-                          }
-                          className="font-mono text-xs sm:text-sm font-bold text-emerald-700 hover:underline"
-                        >
-                          {inv.invoice_code}
-                        </button>
-                        {inv.note && (
-                          <p
-                            className="mt-0.5 max-w-[220px] truncate text-[11px] text-slate-400"
-                            title={inv.note}
+                      <td className="pl-3.5 pr-2 2xl:pl-4 2xl:pr-3 py-3 align-middle">
+                        <div className="max-w-[130px] 2xl:max-w-[210px]">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              navigate(`/staff/invoices/${inv.id}/print`)
+                            }
+                            className="font-mono text-xs sm:text-[13px] font-bold text-emerald-700 hover:underline whitespace-nowrap"
                           >
-                            {inv.note}
+                            {inv.invoice_code}
+                          </button>
+                          {inv.note && (
+                            <p
+                              className="mt-0.5 truncate text-[11px] text-slate-400"
+                              title={inv.note}
+                            >
+                              {inv.note}
+                            </p>
+                          )}
+                        </div>
+                      </td>
+
+                      <td className="px-2 2xl:px-3 py-3 align-middle whitespace-nowrap font-mono text-xs font-semibold text-slate-600 tabular-nums">
+                        #{inv.order_id}
+                      </td>
+
+                      <td className="px-2 2xl:px-3.5 py-3 align-middle">
+                        <div className="max-w-[115px] 2xl:max-w-[165px]">
+                          <p
+                            className="text-xs sm:text-[13px] font-semibold text-slate-900 truncate"
+                            title={inv.recipient_name}
+                          >
+                            {inv.recipient_name}
+                          </p>
+                          <p className="font-mono text-[11px] text-slate-500 tabular-nums mt-0.5">
+                            {inv.recipient_phone}
+                          </p>
+                        </div>
+                      </td>
+
+                      <td className="px-2 2xl:px-3.5 py-3 align-middle">
+                        <div className="max-w-[118px] 2xl:max-w-[165px]">
+                          <p
+                            className="text-xs font-semibold text-slate-800 truncate"
+                            title={inv.issued_by_name}
+                          >
+                            {inv.issued_by_name}
+                          </p>
+                          <div className="mt-1 flex flex-col items-start gap-0.5">
+                            <span
+                              className={`inline-block rounded px-1.5 py-0.5 text-[10px] leading-tight font-semibold whitespace-nowrap ${payMeta.badgeClass}`}
+                            >
+                              {payMeta.shortLabel}
+                            </span>
+                            <span
+                              className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] leading-tight font-semibold whitespace-nowrap ${paymentStatusMeta.badgeClass}`}
+                            >
+                              <span
+                                className={`h-1 w-1 rounded-full shrink-0 ${paymentStatusMeta.dotClass}`}
+                              />
+                              {paymentStatusMeta.label}
+                            </span>
+                          </div>
+                        </div>
+                      </td>
+
+                      <td className="px-2 2xl:px-3.5 py-3 align-middle whitespace-nowrap tabular-nums">
+                        <p className="text-xs font-medium text-slate-700">
+                          {issuedDatePart || formattedIssuedDate || '—'}
+                        </p>
+                        {issuedTimePart && (
+                          <p className="text-[11px] text-slate-400 mt-0.5">
+                            {issuedTimePart}
                           </p>
                         )}
                       </td>
 
-                      <td className="px-3 py-3.5 whitespace-nowrap font-mono text-xs font-semibold text-slate-600 tabular-nums">
-                        #{inv.order_id}
-                      </td>
-
-                      <td className="px-4 py-3.5 whitespace-nowrap">
-                        <p className="font-semibold text-slate-900">
-                          {inv.recipient_name}
-                        </p>
-                        <p className="font-mono text-xs text-slate-500 tabular-nums">
-                          {inv.recipient_phone}
-                        </p>
-                      </td>
-
-                      <td className="px-4 py-3.5 whitespace-nowrap">
-                        <p className="font-semibold text-slate-800">
-                          {inv.issued_by_name}
-                        </p>
-                        <div className="mt-0.5 flex flex-wrap items-center gap-1">
-                          <span
-                            className={`inline-block rounded px-1.5 py-0.5 text-[10px] font-semibold ${payMeta.badgeClass}`}
-                          >
-                            {payMeta.shortLabel}
-                          </span>
-                          <span
-                            className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-semibold ${paymentStatusMeta.badgeClass}`}
-                          >
-                            <span
-                              className={`h-1 w-1 rounded-full ${paymentStatusMeta.dotClass}`}
-                            />
-                            {paymentStatusMeta.label}
-                          </span>
-                        </div>
-                      </td>
-
-                      <td className="px-4 py-3.5 whitespace-nowrap text-xs font-medium text-slate-600 tabular-nums">
-                        {formatDateTime(inv.issued_date)}
-                      </td>
-
-                      <td className="px-4 py-3.5 text-right whitespace-nowrap tabular-nums">
+                      <td className="px-2 2xl:px-3.5 py-3 align-middle text-right whitespace-nowrap tabular-nums">
                         <span
-                          className={`font-bold ${
+                          className={`text-xs sm:text-[13px] font-bold ${
                             isCancelled
                               ? 'line-through text-slate-400'
                               : 'text-slate-900'
@@ -508,32 +548,32 @@ export function StaffInvoicesPage() {
                         </span>
                       </td>
 
-                      <td className="px-4 py-3.5 text-center whitespace-nowrap">
+                      <td className="px-2 2xl:px-3.5 py-3 align-middle text-center whitespace-nowrap">
                         {isCancelled ? (
-                          <span className="inline-flex items-center gap-1 rounded-full border border-rose-200 bg-rose-50 px-2.5 py-1 text-xs font-semibold text-rose-700">
-                            <AlertTriangle className="h-3.5 w-3.5" />
+                          <span className="inline-flex items-center gap-1 rounded-full border border-rose-200 bg-rose-50 px-2 py-0.5 text-[11px] font-semibold text-rose-700">
+                            <AlertTriangle className="h-3 w-3 shrink-0" />
                             <span>Đã hủy • Hoàn kho</span>
                           </span>
                         ) : (
                           <span
-                            className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold ${orderStatusMeta.badgeClass}`}
+                            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold ${orderStatusMeta.badgeClass}`}
                           >
-                            <CheckCircle2 className="h-3.5 w-3.5" />
+                            <CheckCircle2 className="h-3 w-3 shrink-0" />
                             <span>{orderStatusMeta.label}</span>
                           </span>
                         )}
                       </td>
 
-                      <td className="px-5 py-3.5 text-right whitespace-nowrap">
-                        <div className="inline-flex items-center gap-1.5">
+                      <td className="pl-2 pr-3.5 2xl:pl-3 2xl:pr-4 py-3 align-middle text-right">
+                        <div className="flex flex-wrap items-center justify-end gap-1">
                           <button
                             type="button"
                             onClick={() =>
                               navigate(`/staff/invoices/${inv.id}/print`)
                             }
-                            className="inline-flex items-center gap-1 rounded-xl border border-slate-200/90 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 shadow-sm hover:bg-slate-50 transition-colors"
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200/90 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 shadow-sm hover:bg-slate-50 transition-colors whitespace-nowrap"
                           >
-                            <Eye className="h-3.5 w-3.5" />
+                            <Eye className="h-3.5 w-3.5 shrink-0" />
                             <span>Xem phiếu</span>
                           </button>
 
@@ -544,9 +584,9 @@ export function StaffInvoicesPage() {
                                 `/staff/invoices/${inv.id}/print?autoprint=1`
                               )
                             }
-                            className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-emerald-800 transition-colors"
+                            className="inline-flex items-center gap-1 rounded-lg bg-emerald-700 px-2 py-1 text-[11px] font-semibold text-white shadow-sm hover:bg-emerald-800 transition-colors whitespace-nowrap"
                           >
-                            <Printer className="h-3.5 w-3.5" />
+                            <Printer className="h-3.5 w-3.5 shrink-0" />
                             <span>In / PDF</span>
                           </button>
                         </div>
