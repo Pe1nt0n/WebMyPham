@@ -433,10 +433,17 @@ export function OrderDetailPage() {
                 <Receipt className="h-4 w-4 text-champagne-300" />
                 <span>Hóa Đơn Bán Lẻ Điện Tử • Lumière Beauté</span>
               </div>
-              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-400/15 px-3 py-0.5 text-[11px] font-semibold text-emerald-200 ring-1 ring-emerald-300/30">
-                <BadgeCheck className="h-3.5 w-3.5" />
-                <span>Chứng từ hợp lệ</span>
-              </span>
+              {isCancelled ? (
+                <span className="inline-flex items-center gap-1 rounded-full bg-rose-400/15 px-3 py-0.5 text-[11px] font-semibold text-rose-200 ring-1 ring-rose-300/30">
+                  <XCircle className="h-3.5 w-3.5" />
+                  <span>Chứng từ đã hủy</span>
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-400/15 px-3 py-0.5 text-[11px] font-semibold text-emerald-200 ring-1 ring-emerald-300/30">
+                  <BadgeCheck className="h-3.5 w-3.5" />
+                  <span>Chứng từ hợp lệ</span>
+                </span>
+              )}
             </div>
 
             <div className="p-6 sm:p-7 flex flex-col sm:flex-row sm:items-center justify-between gap-6">

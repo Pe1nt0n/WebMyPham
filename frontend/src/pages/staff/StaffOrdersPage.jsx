@@ -353,16 +353,30 @@ export function StaffOrdersPage() {
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead className="border-b border-slate-200/80 bg-slate-50/80 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+            <table className="w-full table-auto text-left text-sm">
+              <thead className="border-b border-slate-200/80 bg-slate-50/80 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
                 <tr>
-                  <th className="px-4 py-3.5">Mã đơn</th>
-                  <th className="px-4 py-3.5">Người nhận &amp; Giao hàng</th>
-                  <th className="px-4 py-3.5">Thời gian đặt</th>
-                  <th className="px-4 py-3.5 text-right">Giá trị &amp; TT</th>
-                  <th className="px-4 py-3.5 text-center">Trạng thái</th>
-                  <th className="px-4 py-3.5">Nhân sự / Chứng từ</th>
-                  <th className="px-5 py-3.5 text-right">Thao tác</th>
+                  <th className="pl-3.5 pr-2 2xl:pl-4 2xl:pr-3 py-3 whitespace-nowrap">
+                    Mã đơn
+                  </th>
+                  <th className="px-2.5 2xl:px-3.5 py-3">
+                    Người nhận &amp; Giao hàng
+                  </th>
+                  <th className="px-2.5 2xl:px-3.5 py-3 whitespace-nowrap">
+                    Thời gian đặt
+                  </th>
+                  <th className="px-2.5 2xl:px-3.5 py-3 text-right whitespace-nowrap">
+                    Giá trị &amp; TT
+                  </th>
+                  <th className="px-2.5 2xl:px-3.5 py-3 text-center whitespace-nowrap">
+                    Trạng thái
+                  </th>
+                  <th className="px-2.5 2xl:px-3.5 py-3 leading-tight">
+                    Nhân sự / Chứng từ
+                  </th>
+                  <th className="pl-2 pr-3.5 2xl:pl-3 2xl:pr-4 py-3 text-right whitespace-nowrap">
+                    Thao tác
+                  </th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -381,6 +395,11 @@ export function StaffOrdersPage() {
                   const canCancel = ['PENDING', 'APPROVED', 'SHIPPING'].includes(
                     order.status
                   );
+                  const formattedDateTime = formatDateTime(order.order_date);
+                  const [orderTimePart, orderDatePart] =
+                    formattedDateTime.includes(' - ')
+                      ? formattedDateTime.split(' - ')
+                      : ['', formattedDateTime];
 
                   return (
                     <tr
@@ -391,11 +410,11 @@ export function StaffOrdersPage() {
                           : 'hover:bg-slate-50/80'
                       }`}
                     >
-                      <td className="px-4 py-3.5 whitespace-nowrap tabular-nums">
+                      <td className="pl-3.5 pr-2 2xl:pl-4 2xl:pr-3 py-3 align-middle whitespace-nowrap tabular-nums">
                         <button
                           type="button"
                           onClick={() => setSelectedOrderId(order.id)}
-                          className="font-mono text-sm font-bold text-emerald-700 hover:underline"
+                          className="font-mono text-xs sm:text-sm font-bold text-emerald-700 hover:underline"
                         >
                           #{order.id}
                         </button>
@@ -404,98 +423,118 @@ export function StaffOrdersPage() {
                         </p>
                       </td>
 
-                      <td className="px-4 py-3.5">
-                        <p className="font-semibold text-slate-900">
-                          {order.recipient_name}
-                        </p>
-                        <p className="font-mono text-xs text-slate-600 tabular-nums">
-                          {order.recipient_phone}
-                        </p>
-                        <p className="text-[11px] text-slate-400 truncate max-w-[240px]">
-                          {order.shipping_address}
-                        </p>
+                      <td className="px-2.5 2xl:px-3.5 py-3 align-middle">
+                        <div className="max-w-[155px] 2xl:max-w-[230px]">
+                          <p
+                            className="text-xs sm:text-[13px] font-semibold text-slate-900 truncate"
+                            title={order.recipient_name}
+                          >
+                            {order.recipient_name}
+                          </p>
+                          <p className="font-mono text-[11px] text-slate-600 tabular-nums mt-0.5">
+                            {order.recipient_phone}
+                          </p>
+                          <p
+                            className="text-[11px] text-slate-400 truncate mt-0.5"
+                            title={order.shipping_address}
+                          >
+                            {order.shipping_address}
+                          </p>
+                        </div>
                       </td>
 
-                      <td className="px-4 py-3.5 whitespace-nowrap text-xs font-medium text-slate-600 tabular-nums">
-                        {formatDateTime(order.order_date)}
+                      <td className="px-2.5 2xl:px-3.5 py-3 align-middle whitespace-nowrap tabular-nums">
+                        <p className="text-xs font-medium text-slate-700">
+                          {orderDatePart || formattedDateTime || '—'}
+                        </p>
+                        {orderTimePart && (
+                          <p className="text-[11px] text-slate-400 mt-0.5">
+                            {orderTimePart}
+                          </p>
+                        )}
                       </td>
 
-                      <td className="px-4 py-3.5 text-right whitespace-nowrap tabular-nums">
-                        <p className="font-bold text-slate-900">
+                      <td className="px-2.5 2xl:px-3.5 py-3 align-middle text-right whitespace-nowrap tabular-nums">
+                        <p className="text-xs sm:text-[13px] font-bold text-slate-900">
                           {formatCurrency(order.total_amount)}
                         </p>
-                        <div className="mt-1 flex flex-wrap items-center justify-end gap-1">
+                        <div className="mt-1 flex flex-col items-end gap-1">
                           <span
-                            className={`inline-block rounded-md px-2 py-0.5 text-[11px] font-semibold ${payMeta.badgeClass}`}
+                            className={`inline-block rounded-md px-1.5 py-0.5 text-[10px] leading-tight font-semibold ${payMeta.badgeClass}`}
                           >
                             {payMeta.shortLabel}
                           </span>
                           <span
-                            className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-semibold ${paymentStatusMeta.badgeClass}`}
+                            className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] leading-tight font-semibold ${paymentStatusMeta.badgeClass}`}
                           >
                             <span
-                              className={`h-1.5 w-1.5 rounded-full ${paymentStatusMeta.dotClass}`}
+                              className={`h-1.5 w-1.5 rounded-full shrink-0 ${paymentStatusMeta.dotClass}`}
                             />
                             {paymentStatusMeta.label}
                           </span>
                         </div>
                       </td>
 
-                      <td className="px-4 py-3.5 text-center whitespace-nowrap">
+                      <td className="px-2.5 2xl:px-3.5 py-3 align-middle text-center whitespace-nowrap">
                         <span
-                          className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold ${statusMeta.badgeClass}`}
+                          className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-semibold ${statusMeta.badgeClass}`}
                         >
                           <span
-                            className={`h-1.5 w-1.5 rounded-full ${statusMeta.dotClass}`}
+                            className={`h-1.5 w-1.5 rounded-full shrink-0 ${statusMeta.dotClass}`}
                           />
                           {statusMeta.label}
                         </span>
                       </td>
 
-                      <td className="px-4 py-3.5 whitespace-nowrap text-xs">
-                        {order.staff_name ? (
-                          <p className="font-semibold text-slate-800">
-                            {order.staff_name}
-                          </p>
-                        ) : (
-                          <p className="text-amber-700 font-medium">
-                            Chờ tiếp nhận xử lý
-                          </p>
-                        )}
+                      <td className="px-2.5 2xl:px-3.5 py-3 align-middle text-xs">
+                        <div className="max-w-[125px] 2xl:max-w-[165px]">
+                          {order.staff_name ? (
+                            <p
+                              className="font-semibold text-slate-800 truncate"
+                              title={order.staff_name}
+                            >
+                              {order.staff_name}
+                            </p>
+                          ) : (
+                            <p className="text-amber-700 font-medium leading-snug">
+                              Chờ tiếp nhận xử lý
+                            </p>
+                          )}
 
-                        {order.invoice_code && order.invoice_id && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              navigate(
-                                `/staff/invoices/${order.invoice_id}/print`
-                              )
-                            }
-                            className="mt-0.5 inline-flex items-center gap-1 font-mono text-[11px] font-semibold text-emerald-700 hover:underline"
-                          >
-                            <span>{order.invoice_code}</span>
-                          </button>
-                        )}
+                          {order.invoice_code && order.invoice_id && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                navigate(
+                                  `/staff/invoices/${order.invoice_id}/print`
+                                )
+                              }
+                              className="mt-0.5 inline-flex items-center gap-1 font-mono text-[11px] font-semibold text-emerald-700 hover:underline whitespace-nowrap"
+                            >
+                              <span>{order.invoice_code}</span>
+                            </button>
+                          )}
+                        </div>
                       </td>
 
-                      <td className="px-5 py-3.5 text-right whitespace-nowrap">
-                        <div className="inline-flex items-center gap-1.5">
+                      <td className="pl-2 pr-3.5 2xl:pl-3 2xl:pr-4 py-3 align-middle text-right">
+                        <div className="flex flex-wrap items-center justify-end gap-1">
                           {order.status === 'PENDING' ? (
                             <button
                               type="button"
                               onClick={() => setSelectedOrderId(order.id)}
-                              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-emerald-800 transition-colors"
+                              className="inline-flex items-center gap-1 rounded-lg bg-emerald-700 px-2.5 py-1 text-[11px] font-semibold text-white shadow-sm hover:bg-emerald-800 transition-colors whitespace-nowrap"
                             >
-                              <Eye className="h-3.5 w-3.5" />
+                              <Eye className="h-3.5 w-3.5 shrink-0" />
                               <span>Đối soát &amp; Duyệt</span>
                             </button>
                           ) : (
                             <button
                               type="button"
                               onClick={() => setSelectedOrderId(order.id)}
-                              className="inline-flex items-center gap-1 rounded-xl border border-slate-200/90 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 shadow-sm hover:bg-slate-50 transition-colors"
+                              className="inline-flex items-center gap-1 rounded-lg border border-slate-200/90 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 shadow-sm hover:bg-slate-50 transition-colors whitespace-nowrap"
                             >
-                              <Eye className="h-3.5 w-3.5" />
+                              <Eye className="h-3.5 w-3.5 shrink-0" />
                               <span>Chi tiết</span>
                             </button>
                           )}
@@ -508,10 +547,10 @@ export function StaffOrdersPage() {
                                   `/staff/invoices/${order.invoice_id}/print`
                                 )
                               }
-                              className="inline-flex items-center gap-1 rounded-xl border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 transition-colors"
+                              className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100 transition-colors whitespace-nowrap"
                               title="Xem và in hóa đơn bán lẻ"
                             >
-                              <Printer className="h-3.5 w-3.5" />
+                              <Printer className="h-3.5 w-3.5 shrink-0" />
                               <span>In HĐ</span>
                             </button>
                           )}
@@ -520,14 +559,14 @@ export function StaffOrdersPage() {
                             <button
                               type="button"
                               onClick={() => setCancellingOrder(order)}
-                              className="inline-flex items-center gap-1 rounded-xl border border-rose-200/80 bg-white px-2.5 py-1.5 text-xs font-semibold text-rose-600 hover:bg-rose-50 transition-colors"
+                              className="inline-flex items-center gap-1 rounded-lg border border-rose-200/80 bg-white px-2 py-1 text-[11px] font-semibold text-rose-600 hover:bg-rose-50 transition-colors whitespace-nowrap"
                               title={
                                 order.status === 'PENDING'
                                   ? 'Hủy đơn chờ xác nhận'
                                   : 'Hủy đơn và hoàn nhập tồn kho'
                               }
                             >
-                              <Ban className="h-3.5 w-3.5" />
+                              <Ban className="h-3.5 w-3.5 shrink-0" />
                               <span>Hủy</span>
                             </button>
                           )}
